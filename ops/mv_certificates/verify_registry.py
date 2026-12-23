@@ -51,11 +51,12 @@ def verify():
         frappe.set_user("Administrator")
         designs = frappe.get_all(cert.TEMPLATE, fields=["name", "title", *cert.BLOCKS], limit_page_length=0)
         rows = frappe.get_all(cert.ISSUE, fields=["name", "member", "contact", "certificate_template",
-                              "source_contact_id", "issued_at", "certificate_number"],
+                              "source_contact_id", "issued_at", "certificate_number", "modified"],
                               order_by="issued_at desc, name desc", limit_page_length=0)
         check(len(rows) == 175 and len(designs) == 29, "Incomplete import")
         data = registry()
-        check(set(data) == {"mode", "templates", "issues"} and data["mode"] == "staff",
+        check(set(data) == {"mode", "templates", "issues", "can_manage", "server_time"}
+              and data["mode"] == "staff" and data["can_manage"],
               "Unexpected admin response")
         counts = Counter(r.certificate_template for r in rows)
         expected_templates = {
@@ -86,7 +87,7 @@ def verify():
             # and any auxiliary fields such as email, phone, artwork or attachments.
             check(item == {"id": row.name, "template": row.certificate_template,
                            "issued_at": str(row.issued_at), "title": title,
-                           "number": row.certificate_number or "", "recipient": recipient,
+                           "number": row.certificate_number or "", "recipient": recipient, "modified": str(row.modified),
                            "contact_id": row.source_contact_id, "available": True}, "Unexpected issue data")
             if row.member:
                 enabled[row.member] = person.enabled

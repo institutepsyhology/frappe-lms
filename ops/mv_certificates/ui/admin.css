@@ -1,0 +1,220 @@
+.mv-registry.mvr-manage :is(.mvr-row, .mvr-head) {
+  grid-template-columns: minmax(0, 1fr) 100px 136px;
+}
+.mv-registry .mvr-actions > button { padding-inline: 7px }
+.mv-registry .mvr-btn.mva-primary, .mv-registry .mvr-btn.mva-danger {
+  background: #59398d;
+  color: white;
+  border-color: transparent;
+  padding-inline: 13px;
+}
+.mv-registry .mvr-btn.mva-primary:hover { background: #462975 }
+.mv-registry .mvr-btn.mva-danger { background: #b42330 }
+.mv-registry .mvr-btn.mva-danger:hover { background: #971625 }
+.mv-registry .mvr-btn.mva-delete { color: #b42330; margin-right: auto; border-color: transparent }
+.mv-registry .mvr-btn.mva-delete:hover { background: #fdf0ef }
+.mva-dialog {
+  --mva-bg: #fff;
+  --mva-input: #fbfbfc;
+  --mva-border: #dedce4;
+  --mva-link: #59398d;
+  --mva-lite: #f3effb;
+  --mva-secondary: #615e6d;
+  background: var(--mva-bg);
+  color: #201e28;
+  margin: auto;
+  padding: 0;
+  border: 0;
+  width: min(470px, 96vw);
+  border-radius: 13px;
+  box-shadow: 0 22px 85px #100d252b;
+  overflow: hidden;
+  max-height: 96dvh;
+  box-sizing: border-box;
+}
+.mva-dialog::backdrop { background: rgba(24, 18, 36, .38) }
+.mva-dialog.mva-wide { width: min(970px, 96vw) }
+.mva-dialog form {
+  max-height: 94dvh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+}
+.mva-dialog .mva-title, .mva-dialog .mva-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  gap: 8px;
+  padding: 13px 20px;
+  border-bottom: 1px solid var(--mva-border);
+}
+.mva-dialog .mva-title h2 { margin: 0; font-size: 17px; line-height: 22px; font-weight: 600 }
+.mva-dialog .mva-title button { border: 0 }
+.mva-dialog .mva-footer {
+  position: relative;
+  justify-content: flex-end;
+  background: var(--mva-bg);
+  border: 0;
+  border-top: 1px solid var(--mva-border);
+}
+.mva-dialog .mva-impact { margin-right: auto; max-width: 38ch }
+.mva-dialog .mva-error { margin: 0; padding: 10px 20px; font-size: 13px; color: #971625; background: #fff1ee }
+.mva-dialog .mva-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  flex: 1 1 auto;
+  position: relative;
+  padding: 17px 20px;
+  margin: 0;
+  border: 0;
+  overscroll-behavior: contain;
+}
+.mva-dialog .mva-body > * { flex-shrink: 0 }
+.mva-dialog .mva-field, .mva-dialog .mva-search { display: grid; gap: 5px; min-width: 0; font-size: 13px; margin: 0 }
+.mva-dialog .mva-field > span { font-weight: 500 }
+.mva-dialog .mva-field :is(input, select) {
+  background-color: var(--mva-input);
+  border: 1px solid var(--mva-border);
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 400;
+  padding: 7px 10px;
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  color: inherit;
+  line-height: 20px;
+  box-sizing: border-box;
+}
+.mva-dialog .mva-field select { padding-right: 29px; text-overflow: ellipsis; cursor: pointer }
+.mva-dialog .mva-field :is(input, select):focus, .mva-dialog button:focus-visible {
+  outline: 2px solid var(--mva-link);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+.mva-dialog .mva-field input[type=color] { padding: 3px; cursor: pointer }
+.mva-dialog .mva-field input[type=file] { font-size: 12px; padding: 4px 6px; height: auto }
+.mva-dialog .mva-field input[type=file]::file-selector-button {
+  background: var(--mva-lite);
+  color: var(--mva-link);
+  border: 0;
+  border-radius: 5px;
+  margin-right: 8px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+.mva-dialog .mva-picked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+}
+.mva-dialog .mva-results {
+  display: grid;
+  max-height: 158px;
+  overflow-y: auto;
+  border: 1px solid var(--mva-border);
+  border-radius: 7px;
+  overscroll-behavior: contain;
+}
+.mva-dialog .mva-results button {
+  display: grid;
+  gap: 2px;
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.mva-dialog .mva-results button + button { border-top: 1px solid var(--mva-border) }
+.mva-dialog .mva-results button:hover { background: var(--mva-lite) }
+.mva-dialog small { display: block; color: var(--mva-secondary); line-height: 1.45; font-size: 12px }
+.mva-dialog .mva-note { font-size: 13px; line-height: 1.5; padding: 10px 12px; border-radius: 7px; background: var(--mva-lite) }
+.mva-dialog .mva-workspace { display: grid; align-items: start; grid-template-columns: minmax(0, 1.65fr) minmax(270px, 1fr); gap: 20px }
+.mva-dialog .mva-art, .mva-dialog .mva-block { display: grid; min-width: 0; gap: 12px }
+.mva-dialog .mva-art { position: sticky; top: 0 }
+.mva-dialog .mva-preview {
+  position: relative;
+  cursor: crosshair;
+  container-type: inline-size;
+  width: 100%;
+  overflow: hidden;
+  background: white;
+  color: black;
+  box-shadow: 0 0 0 1px var(--mva-border);
+  user-select: none;
+}
+.mva-dialog .mva-preview img { display: block; width: 100%; height: auto; pointer-events: none }
+.mva-dialog .mva-preview span { position: absolute; line-height: 1; white-space: nowrap; pointer-events: none }
+.mva-dialog .mva-preview span.selected { outline: 1px dashed #814cc2; outline-offset: 3px }
+.mva-dialog .mva-placeholder {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  align-items: center;
+  justify-content: center;
+  min-height: 180px;
+  padding: 24px;
+  border: 1px dashed var(--mva-border);
+  border-radius: 8px;
+  color: var(--mva-secondary);
+  font-size: 13px;
+  gap: 12px;
+}
+.mva-dialog .mva-placeholder svg { width: 32px; height: 32px; color: var(--mva-link) }
+.mva-dialog .mva-tabs { display: flex; background: var(--mva-input); padding: 3px; border-radius: 8px; border: 1px solid var(--mva-border) }
+.mva-dialog .mva-tabs button { flex: 1; font-size: 13px; font-weight: 500; border-radius: 5px; padding: 7px 4px }
+.mva-dialog .mva-tabs button[aria-pressed=true] { color: var(--mva-link); background: var(--mva-lite); font-weight: 600 }
+.mva-dialog .mva-toggle { font-size: 13px; display: flex; align-items: center; gap: 8px; cursor: pointer }
+.mva-dialog .mva-toggle input { accent-color: var(--mva-link); width: 16px; height: 16px }
+.mva-dialog .mva-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+.mva-notice {
+  position: absolute;
+  bottom: 62px;
+  align-self: center;
+  padding: 10px 16px;
+  color: white;
+  background: #213e33;
+  border-radius: 7px;
+  pointer-events: none;
+  font-size: 13px;
+}
+@container mv-registry (max-width: 650px) {
+  .mv-registry.mvr-manage :is(.mvr-row, .mvr-head) {
+    grid-template-columns: minmax(0, 1fr) 79px 126px;
+    column-gap: 9px;
+  }
+}
+@container mv-registry (max-width: 490px) {
+  .mv-registry.mvr-manage .mvr-row { grid-template-columns: 1fr auto; row-gap: 8px }
+  .mv-registry.mvr-manage .mvr-description { grid-column: 1 / -1 }
+  .mv-registry.mvr-manage .mvr-head { display: none }
+  .mv-registry.mvr-manage .mvr-row > :is(time,span,button) { justify-self: start }
+  .mv-registry.mvr-manage .mvr-row > :is(.mvr-zero,button)::before { content: 'Выдано ' }
+}
+@media (max-width: 680px) {
+  .mva-dialog .mva-workspace { grid-template-columns: 1fr }
+  .mva-dialog .mva-art { position: static }
+  .mva-dialog .mva-title, .mva-dialog .mva-footer, .mva-dialog .mva-body { padding: 12px 14px }
+  .mva-dialog .mva-footer { flex-wrap: wrap }
+  .mva-dialog .mva-impact { flex-basis: 100%; max-width: none }
+}
+@media (max-width: 380px) {
+  .mv-registry > header .mva-primary { font-size: 12px; padding-inline: 7px }
+  .mv-registry > header .mva-primary svg { display: none }
+}
+[data-theme="dark"] .mva-dialog, .dark .mva-dialog {
+  --mva-bg: #202026;
+  --mva-input: #2b2b34;
+  --mva-border: #474650;
+  --mva-link: #d3b6ff;
+  --mva-lite: #3b3050;
+  --mva-secondary: #b7b3bf;
+  color: #f5f3f9;
+}

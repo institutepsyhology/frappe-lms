@@ -9,6 +9,7 @@ const runtime = dataUrl(`
   export const E = value => ({ value })
   export const H = fn => ({ get value() { return fn() } })
   export const J = (...args) => globalThis.fixture.watch(...args)
+  export const G = (...args) => globalThis.fixture.request(...args)
   export const i = key => globalThis.fixture[key]
   export const K = () => globalThis.fixture.router
   export const B = get => get()
@@ -18,21 +19,25 @@ const runtime = dataUrl(`
 const source = readFileSync(new URL('./registry.mjs', import.meta.url), 'utf8')
   .replace('__REGISTRY_CSS__', "''")
   .replace(/from '\.\/[^']+\.js'/g, "from '" + runtime + "'")
-const { default: Registry } = await import(dataUrl("const Native='Native';\n" + source))
+const admin = readFileSync(new URL('./admin.mjs', import.meta.url), 'utf8')
+const { default: Registry } = await import(dataUrl("const Native='Native';\n" + source + '\n\n' + admin))
 const api = '/api/method/lms.lms.mv_certificates.'
 const ordinary = { id: '101', title: 'Практика <i>курса</i>', issued_at: '2020-02-29 23:59:59' }
 const own = { mode: 'own', issues: [ordinary] }
 const staff = {
   mode: 'staff',
+  can_manage: true,
+  server_time: '2026-12-24 00:10:01',
   templates: [
     { id: '12', title: 'Тестовый макет', fields: ['ФИО', 'Дата'], count: 1 },
     { id: '43', title: 'Второй', fields: ['Дата'], count: 1 },
     { id: '58', title: 'Запасной', fields: [], count: 0 },
   ],
   issues: [
-    { ...ordinary, template: '12', recipient: 'Тестов Ёж', contact_id: '705', available: true, number: 'А-08' },
+    { ...ordinary, template: '12', recipient: 'Тестов Ёж', contact_id: '705', available: true, number: 'А-08',
+      modified: '2026-12-22 15:42:11.024567' },
     { id: '102', title: 'Введение', template: '43', recipient: '', contact_id: '706',
-      available: false, number: '', issued_at: '2020-01-01 00:00:00' },
+      available: false, number: '', issued_at: '2020-01-01 00:00:00', modified: '2026-12-23 12:01:02.000123' },
   ],
 }
 const response = message => ({ ok: true, json: async () => ({ message }) })
@@ -50,15 +55,45 @@ function text(value) {
   return value?.tag ? text(value.children) : ''
 }
 
+function button(root, label) {
+  return nodes(root).find(el => el.tag === 'button' &&
+    (el.props['aria-label'] === label || text(el).trim() === label))
+}
+
+async function click(el) {
+  assert.ok(el, 'Expected a visible button')
+  assert.ok(!el.props.disabled, 'Expected an enabled button')
+  await el.props.onClick({ preventDefault() {}, stopPropagation() {} })
+}
+
+async function submit(app, label) {
+  const action = button(app.dialog(), label)
+  assert.equal(action?.props.type, 'submit')
+  assert.equal(action.props.disabled, false)
+  const form = nodes(app.dialog()).find(el => el.tag === 'form')
+  let prevented = false
+  form.props.onSubmit({ preventDefault() { prevented = true } })
+  assert.equal(prevented, true)
+  await new Promise(resolve => setImmediate(resolve))
+}
+
 function mount(message, query = {}, name = 'tester') {
   const requests = []
   const currentRoute = { value: { query } }
   globalThis.fetch = async (url, options) => {
     requests.push({ url, options })
-    return typeof message === 'function' ? message() : response(message)
+    return typeof message === 'function' ? message(url, options) : response(message)
   }
   const fixture = globalThis.fixture = {
     requests,
+    calls: [],
+    async request(...args) {
+      this.calls.push(args)
+      if (args[0] === 'lms.lms.mv_certificates.search_students') {
+        return [{ member: 'student@example.invalid', label: 'Проверочный Ученик', contact_id: '901' }]
+      }
+      return { id: '101', modified: '2026-12-24 00:10:02.000001' }
+    },
     $user: { data: { name } },
     router: { currentRoute, replace(next) { currentRoute.value = next } },
     watch(sources, cb, options) {
@@ -75,11 +110,13 @@ function mount(message, query = {}, name = 'tester') {
   const byLabel = label => nodes(render()).find(el => el.props['aria-label'] === label)
   const tab = name => all('button').find(el => text(el).startsWith(name))
   const search = value => all('input')[0].props.onInput(event(value))
-  return Object.assign(fixture, { all, byLabel, tab, search, text: () => text(render()) })
+  const action = label => button(all('PageHeader')[0]?.children.actions(), label)
+  const dialog = () => nodes(render()).find(el => el.tag === 'dialog' || el.props.role === 'dialog')
+  return Object.assign(fixture, { all, byLabel, tab, search, action, dialog, text: () => text(render()) })
 }
 
-test('admin sees dates, contact fallback, accessible actions and only valid PDF links', async () => {
-  const app = mount(staff)
+test('staff sees dates, contact fallback, accessible actions and only valid PDF links', async () => {
+  const app = mount({ ...staff, can_manage: false })
   assert.match(app.text(), /Загрузка/)
   await app.ready
   assert.equal(app.requests[0].url, api + 'registry')
@@ -106,6 +143,208 @@ test('admin sees dates, contact fallback, accessible actions and only valid PDF 
   assert.equal(download.download, '')
   assert.match(download['aria-label'], /Скачать PDF/)
   assert.ok(!links.some(a => a.href.includes('issue=102')))
+})
+
+test('read-only staff and learners have no management controls or mutation requests', async () => {
+  for (const message of [
+    { ...staff, can_manage: false }, { ...staff, can_manage: undefined },
+    { ...staff, can_manage: 'false' }, own, { ...own, can_manage: true },
+  ]) {
+    const app = mount(message)
+    await app.ready
+    assert.ok(app.all('li').length)
+    assert.ok(!app.action('Выдать сертификат'))
+    assert.ok(!app.byLabel('Редактировать выдачу №101'))
+    if (message.mode === 'staff') {
+      await click(app.tab('Шаблоны'))
+      assert.ok(app.all('a').some(link => link.props.href === api + 'preview?template=12'))
+      assert.ok(!app.action('Добавить шаблон'))
+      assert.ok(!app.byLabel('Редактировать шаблон №12'))
+    }
+    assert.ok(!app.dialog())
+    assert.deepEqual(app.calls, [])
+  }
+})
+
+test('management actions follow the active tab and belong to the matching rows', async () => {
+  const app = mount(staff)
+  await app.ready
+  assert.ok(app.action('Выдать сертификат'))
+  assert.ok(!app.action('Добавить шаблон'))
+  assert.ok(button(app.all('li')[0], 'Редактировать выдачу №101'))
+  await click(app.tab('Шаблоны'))
+  assert.ok(!app.action('Выдать сертификат'))
+  assert.ok(app.action('Добавить шаблон'))
+  assert.ok(button(app.all('li')[0], 'Редактировать шаблон №12'))
+  await click(app.tab('Участники'))
+  assert.ok(!app.action('Добавить шаблон'))
+  assert.ok(!app.action('Выдать сертификат'))
+  assert.equal(app.all('Native').length, 1)
+  assert.deepEqual(app.calls, [])
+})
+
+test('create and edit dialogs can be cancelled without changing a certificate', async t => {
+  let now = 1770000000000
+  t.mock.method(Date, 'now', () => now)
+  const app = mount(staff)
+  await app.ready
+  await click(app.action('Выдать сертификат'))
+  assert.ok(button(app.dialog(), 'Выдать'))
+  assert.ok(!button(app.dialog(), 'Удалить'))
+  assert.equal(app.byLabel('Дата и время выдачи по Москве').props.value, '2026-12-24T00:10:01')
+  await submit(app, 'Выдать')
+  assert.match(text(app.dialog()), /Выберите ученика/)
+  await click(button(app.dialog(), 'Отмена'))
+  assert.ok(!app.dialog())
+  await click(app.byLabel('Редактировать выдачу №101'))
+  assert.equal(app.byLabel('Дата и время выдачи по Москве').props.value, '2020-02-29T23:59:59')
+  assert.equal(app.byLabel('Номер сертификата').props.value, 'А-08')
+  assert.ok(button(app.dialog(), 'Сохранить'))
+  assert.ok(button(app.dialog(), 'Удалить'))
+  now += 120_000
+  await click(button(app.dialog(), 'Отмена'))
+  assert.ok(!app.dialog())
+  await click(app.action('Выдать сертификат'))
+  assert.equal(app.byLabel('Дата и время выдачи по Москве').props.value, '2026-12-24T00:12:01')
+  await click(button(app.dialog(), 'Отмена'))
+  assert.deepEqual(app.calls, [])
+})
+
+test('editing only the serial preserves the original date and does not reassign the recipient', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const app = mount(staff)
+  await app.ready
+  await click(app.byLabel('Редактировать выдачу №101'))
+  app.byLabel('Номер сертификата').props.onInput(event('00129'))
+  await submit(app, 'Сохранить')
+  assert.equal(app.calls.length, 1)
+  const [[method, args]] = app.calls
+  assert.equal(method, 'lms.lms.mv_certificates.save_issue')
+  assert.deepEqual(JSON.parse(args.payload), {
+    id: '101', modified: staff.issues[0].modified, issued_at: ordinary.issued_at, template: '12', number: '00129',
+  })
+  assert.match(app.text(), /Изменения сохранены/)
+  assert.ok(!app.dialog())
+})
+
+test('a new issue uses the selected student, template, serial and server time', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  t.mock.method(Date, 'now', () => 1770000000000)
+  const app = mount(staff)
+  await app.ready
+  await click(app.action('Выдать сертификат'))
+  app.byLabel('Ученик').props.onInput(event('901'))
+  t.mock.timers.tick(400)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(app.calls, [['lms.lms.mv_certificates.search_students', { query: '901' }]])
+  await click(nodes(app.dialog()).find(el => el.tag === 'button' && text(el).includes('Проверочный Ученик')))
+  app.byLabel('Шаблон').props.onChange(event('12'))
+  app.byLabel('Номер сертификата').props.onInput(event('00130'))
+  await submit(app, 'Выдать')
+  assert.equal(app.calls.length, 2)
+  const [method, args] = app.calls[1]
+  assert.equal(method, 'lms.lms.mv_certificates.save_issue')
+  assert.deepEqual(JSON.parse(args.payload), {
+    member: 'student@example.invalid', issued_at: staff.server_time, template: '12', number: '00130',
+  })
+  assert.match(app.text(), /Сертификат выдан/)
+  assert.ok(!app.dialog())
+})
+
+test('template creation requires artwork and the template dialog can be cancelled', async () => {
+  const app = mount(staff, { tab: 'templates' })
+  await app.ready
+  await click(app.action('Добавить шаблон'))
+  app.byLabel('Название шаблона').props.onInput(event('Проверочный шаблон'))
+  assert.equal(app.byLabel('Порядок имени').props.value, '{last_name} {name} {middle_name}')
+  await click(button(app.dialog(), 'Дата'))
+  assert.equal(app.byLabel('Формат даты').props.value, '%d.%m.%Y')
+  await submit(app, 'Добавить')
+  assert.match(text(app.dialog()), /Загрузите фон сертификата/)
+  await click(button(app.dialog(), 'Отмена'))
+  assert.ok(!app.dialog())
+  assert.deepEqual(app.calls, [])
+})
+
+test('editing a template keeps its version and background while moving a field on the preview', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const previousImage = globalThis.Image
+  t.after(() => {
+    if (previousImage === undefined) delete globalThis.Image
+    else globalThis.Image = previousImage
+  })
+  globalThis.Image = class {
+    naturalWidth = 1200
+    naturalHeight = 800
+    async decode() {}
+  }
+  const detail = {
+    id: '12', modified: '2026-10-01 11:22:33.123456', title: 'Первый курс', count: 1,
+    design_width: 600, artwork: 'c2FtcGxl', number_block: { visible: false },
+  }
+  const app = mount(url => response(url === api + 'registry' ? staff : detail), { tab: 'templates' })
+  await app.ready
+  await click(app.byLabel('Редактировать шаблон №12'))
+  assert.equal(app.requests[1].url, api + 'template_detail?template=12')
+  assert.equal(app.requests[1].options.cache, 'no-store')
+  assert.equal(app.requests[1].options.credentials, 'same-origin')
+  assert.equal(app.byLabel('Название шаблона').props.value, detail.title)
+  const preview = nodes(app.dialog()).find(el => el.props.class === 'mva-preview')
+  preview.props.onClick({
+    currentTarget: { getBoundingClientRect: () => ({ left: 40, top: 20, width: 300, height: 200 }) },
+    clientX: 100, clientY: 90,
+  })
+  await submit(app, 'Сохранить')
+  assert.equal(app.calls.length, 1)
+  const [[method, args]] = app.calls
+  assert.equal(method, 'lms.lms.mv_certificates.save_template')
+  const data = JSON.parse(args.payload)
+  assert.equal(data.id, detail.id)
+  assert.equal(data.modified, detail.modified)
+  assert.equal(data.name_block.x, 120)
+  assert.equal(data.name_block.y, 140)
+  assert.ok(!('artwork' in data || 'count' in data))
+  assert.match(app.text(), /Шаблон сохранён/)
+})
+
+test('deletion requires confirmation and sends only the selected record and version', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const app = mount(staff)
+  await app.ready
+  await click(app.byLabel('Редактировать выдачу №101'))
+  await click(button(app.dialog(), 'Удалить'))
+  assert.match(text(app.dialog()), /Тестов Ёж/)
+  assert.match(text(app.dialog()), /29\.02\.2020/)
+  await click(button(app.dialog(), 'Отмена'))
+  assert.ok(button(app.dialog(), 'Сохранить'))
+  await click(button(app.dialog(), 'Удалить'))
+  assert.deepEqual(app.calls, [])
+  await submit(app, 'Удалить сертификат')
+  assert.deepEqual(app.calls, [['lms.lms.mv_certificates.delete_issue', {
+    issue: '101', modified: staff.issues[0].modified,
+  }]])
+  assert.ok(!app.dialog())
+  assert.match(app.text(), /Сертификат удалён/)
+})
+
+test('account changes discard an open editor and its unsaved private data', async () => {
+  let access = staff
+  const app = mount(() => response(access))
+  await app.ready
+  await click(app.byLabel('Редактировать выдачу №101'))
+  assert.ok(app.dialog())
+  app.$user.data.name = 'student'
+  access = own
+  await app.update()
+  assert.ok(!app.dialog())
+  assert.ok(!app.action('Выдать сертификат'))
+  assert.doesNotMatch(app.text(), /Тестов Ёж|А-08/)
+  app.$user.data.name = 'other-manager'
+  access = staff
+  await app.update()
+  assert.ok(app.action('Выдать сертификат'))
+  assert.ok(!app.dialog())
+  assert.deepEqual(app.calls, [])
 })
 
 test('search by name, title, number, date and contact ID, combine filters and reset', async () => {

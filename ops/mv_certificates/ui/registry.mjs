@@ -1,7 +1,7 @@
 // build_registry.py prepends the pinned directory as Native, sharing this page title.
 import {
   e as node, E as ref, H as computed, J as watch, i as inject,
-  K as useRouter, B as usePageMeta, z as sessionStore,
+  K as useRouter, B as usePageMeta, z as sessionStore, G as request,
 } from './index-CJqLr70B.js'
 import { a as PageHeader } from './PageHeader.vue_vue_type_script_setup_true_lang-DM54_F9a.js'
 
@@ -33,7 +33,13 @@ function pdfLink(url, label, content, download = false) {
   }, content)
 }
 
-function issueRow(item, staff, personal) {
+function editRecord(label, action) {
+  return action && control(label, [
+    icon('M14 5l5 5M4 20l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L5 15z'),
+  ], action)
+}
+
+function issueRow(item, staff, personal, admin) {
   const date = issueDate(item)
   const label = item.title + ', ' + date
   const url = 'pdf?issue=' + item.id + (personal ? '&personalLearning=1' : '') + '&download='
@@ -44,16 +50,19 @@ function issueRow(item, staff, personal) {
       item.number && node('small', null, '№ ' + item.number),
     ]),
     node('time', { datetime: item.issued_at.slice(0, 10), title: 'Дата выдачи' }, date),
-    node('div', { class: 'mvr-actions' }, item.available === false ? ['Недоступно'] : [
-      pdfLink(url + '0', 'Открыть PDF — ' + label, 'PDF'),
-      pdfLink(url + '1', 'Скачать PDF — ' + label, [
-        icon('M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'),
-      ], true),
+    node('div', { class: 'mvr-actions' }, [
+      ...(item.available === false ? ['Недоступно'] : [
+        pdfLink(url + '0', 'Открыть PDF — ' + label, 'PDF'),
+        pdfLink(url + '1', 'Скачать PDF — ' + label, [
+          icon('M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4'),
+        ], true),
+      ]),
+      editRecord('Редактировать выдачу №' + item.id, admin && (() => admin.issue(item))),
     ]),
   ])
 }
 
-function designRow(item, select) {
+function designRow(item, select, admin) {
   return node('li', { key: 'template-' + item.id, class: 'mvr-row' }, [
     node('div', { class: 'mvr-description' }, [
       node('strong', null, item.title),
@@ -63,6 +72,7 @@ function designRow(item, select) {
       : node('span', { class: 'mvr-zero' }, '0'),
     node('div', { class: 'mvr-actions' }, [
       pdfLink('preview?template=' + item.id, 'Открыть образец PDF — ' + item.title, 'Образец'),
+      editRecord('Редактировать шаблон №' + item.id, admin && (() => admin.template(item))),
     ]),
   ])
 }
@@ -93,6 +103,8 @@ export default {
     const design = ref('')
     const page = ref(0)
     const scroller = ref(null)
+    const admin = mvAdmin(state, () => retry.value++)
+    const manager = () => state.value?.mode === 'staff' && state.value.can_manage === true && !personal()
     const tab = computed(() => {
       const query = routeQuery()
       if (query.tab === 'participants' || nativeFilters.some(k => query[k])) return 'participants'
@@ -114,6 +126,7 @@ export default {
     // No shared Frappe resource cache. Dispose of every previous identity's results.
     watch([account, personal, retry], async ([id, own], _, onCleanup) => {
       state.value = null
+      admin.reset()
       clear()
       if (!id || id === 'Guest') return
       const controller = new AbortController()
@@ -209,7 +222,8 @@ export default {
         ]),
         node('div', { class: 'mvr-list', ref: scroller }, rows.length
           ? [node('ul', null, rows.map(item => templates
-            ? designRow(item, () => select('issues', item.id)) : issueRow(item, staff, personal())))]
+            ? designRow(item, () => select('issues', item.id), manager() && admin)
+            : issueRow(item, staff, personal(), manager() && admin)))]
           : [node('div', { class: 'mvr-status', role: 'status' }, [
             'По вашему запросу ничего не найдено', control('Сбросить фильтры', 'Сбросить фильтры', clear),
           ])]),
@@ -227,7 +241,8 @@ export default {
       const staff = data?.mode === 'staff'
       const participants = tab.value === 'participants'
       const header = node(PageHeader, { breadcrumbs: [{ label: 'Сертификаты' }] }, {
-        actions: () => node('a', { class: 'mvr-btn', href: '/lms/courses?certification=true' }, [
+        actions: () => manager() && !participants ? admin.create(tab.value)
+          : node('a', { class: 'mvr-btn', href: '/lms/courses?certification=true' }, [
           node('span', { class: 'lucide-graduation-cap size-4', 'aria-hidden': true }), 'Пройти сертификацию',
         ]),
       })
@@ -241,8 +256,8 @@ export default {
         ]),
         ...(participants ? [node('div', { class: 'mvr-native' }, [node(Native)])] : list(data, staff)),
       ]
-      return node('div', { class: 'mv-registry text-ink-gray-9' }, [
-        node('style', null, registryStyles), header, ...body,
+      return node('div', { class: 'mv-registry text-ink-gray-9' + (manager() ? ' mvr-manage' : '') }, [
+        node('style', null, registryStyles), header, ...body, manager() && admin.render(),
       ])
     }
   },

@@ -25,6 +25,17 @@ LEARNER_TITLES = {
     "38": "Образец. Общая психология. Вводный курс",
     "39": "Все грани личности вашего клиента через Дизайн Человека",
 }
+# Apply the legacy print label only while the corresponding AVO title is unchanged.
+_ORIGINAL_TITLES = {
+    "12": "cf9b694b88319f5d", "33": "f795ce7c0e1027b9",
+    "38": "ad3cac0e7d068e26", "39": "93722a99883e5fb2",
+}
+
+
+def _learner_title(key, title):
+    if key in _ORIGINAL_TITLES and hashlib.sha256(title.encode()).hexdigest()[:16] == _ORIGINAL_TITLES[key]:
+        return LEARNER_TITLES[key]
+    return title
 
 
 def _require(condition):
@@ -56,8 +67,16 @@ def _matches(person, source):
             and person.custom_avo_contact_id == source)
 
 
+def _recipient_matches(person, row):
+    # A local Website User can be issued an award without any AVO identifier.
+    # Only new, member-linked records can ever use this path.
+    if not row.source_contact_id and row.member and not row.contact:
+        return bool(person and person.custom_avo_account in (None, "", ACCOUNT))
+    return _matches(person, row.source_contact_id)
+
+
 def _owns(row, user):
-    if not (user and user.enabled and _matches(user, row.source_contact_id)):
+    if not (user and user.enabled and _recipient_matches(user, row)):
         return False
     if row.member:
         return row.member == frappe.session.user and not row.contact
@@ -88,6 +107,15 @@ def _can_read_registry():
     return all(frappe.has_permission(dt, "read") for dt in (ISSUE, TEMPLATE))
 
 
+def _can_manage_registry():
+    if not _can_read_registry():
+        return False
+    if frappe.session.user == "Administrator":
+        return True
+    from lms.lms.staff_policy import assigned_position
+    return assigned_position() is None and frappe.db.get_value("User", frappe.session.user, "enabled") == 1
+
+
 def _registry_name(person):
     # Imported profiles occasionally have contact details in a name field.
     parts = (" ".join((person.get(key) or "").split()) for key in NAME_FIELDS)
@@ -102,7 +130,7 @@ def _recipients(issues, kind, field):
         return {}
     return {
         row.name: row for row in frappe.get_all(
-            kind, filters={"name": ["in", sorted(links)], "custom_avo_account": ACCOUNT},
+            kind, filters={"name": ["in", sorted(links)]},
             fields=["name", *CUSTOMER_FIELDS], limit_page_length=0
         )
     }
@@ -114,8 +142,7 @@ def registry():
     _private()
     if not _can_read_registry():
         user = _user()
-        profile = user.custom_avo_contact_id if user and user.enabled else None
-        mine = my_issues(profile=profile) if _matches(user, profile) else []
+        mine = _personal_issues(user) if user and user.enabled else []
         return {"mode": "own" if mine else "native", "issues": mine}
 
     templates = frappe.get_list(
@@ -123,7 +150,7 @@ def registry():
     )
     issues = frappe.get_list(
         ISSUE, fields=["name", "member", "contact", "issued_at", "certificate_template",
-                       "source_contact_id", "certificate_number"],
+                       "source_contact_id", "certificate_number", "modified"],
         order_by="issued_at desc, name desc", limit_page_length=0
     )
     people = _recipients(issues, "User", "member")
@@ -140,15 +167,17 @@ def registry():
             continue
         design["count"] += 1
         person = people.get(row.member) if row.member else contacts.get(row.contact)
-        matched = bool(_matches(person, row.source_contact_id))
+        matched = bool(_recipient_matches(person, row))
         result.append({
             "id": row.name, "template": design["id"], "issued_at": str(row.issued_at),
-            "title": LEARNER_TITLES.get(design["id"], design["title"]),
+            "title": _learner_title(design["id"], design["title"]),
             "number": row.certificate_number or "",
+            "modified": str(row.modified),
             "recipient": _registry_name(person) if matched else "",
             "contact_id": row.source_contact_id, "available": matched,
         })
-    return {"mode": "staff", "templates": list(designs.values()), "issues": result}
+    return {"mode": "staff", "templates": list(designs.values()), "issues": result,
+            "can_manage": _can_manage_registry(), "server_time": frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M:%S")}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -165,8 +194,15 @@ def my_issues(profile: str):
     user = _user()
     if not _matches(user, profile) or not user.enabled:
         return []
+    return _personal_issues(user)
+
+
+def _personal_issues(user):
+    options = {"member": frappe.session.user}
+    if _matches(user, user.custom_avo_contact_id):
+        options["source_contact_id"] = user.custom_avo_contact_id
     rows = frappe.get_all(
-        ISSUE, filters={"source_contact_id": profile},
+        ISSUE, or_filters=options,
         fields=["name", "source_contact_id", "member", "contact", "certificate_template", "issued_at"],
         order_by="issued_at desc, name desc", limit_page_length=0,
     )
@@ -177,7 +213,7 @@ def my_issues(profile: str):
         TEMPLATE, filters={"name": ["in", list({r.certificate_template for r in rows})]},
         fields=["name", "title"], as_list=True, limit_page_length=0,
     ))
-    return [{"id": r.name, "title": LEARNER_TITLES.get(r.certificate_template, titles[r.certificate_template]),
+    return [{"id": r.name, "title": _learner_title(r.certificate_template, titles[r.certificate_template]),
              "issued_at": str(r.issued_at)} for r in rows]
 
 
@@ -279,7 +315,7 @@ def pdf(issue: str, download: str = "0"):
         kind, link = ("User", row.member) if row.member else ("Contact", row.contact)
         _require(link)
         user = frappe.db.get_value(kind, link, CUSTOMER_FIELDS, as_dict=True)
-        _require(_matches(user, row.source_contact_id))
+        _require(_recipient_matches(user, row))
     data = render(_template(row.certificate_template), user, row.issued_at, row.certificate_number)
     _respond(data, "certificate-" + issue, download)
 
