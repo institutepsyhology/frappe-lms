@@ -43,16 +43,16 @@ DENY = ("write", "create", "delete", "share", "submit", "cancel", "amend",
         "print", "email", "report", "export", "import")
 
 
-def schema(kind, apply):
+def schema(kind, apply, *, schemas=SCHEMAS, template=cert.TEMPLATE):
     if not frappe.db.exists("DocType", kind):
         require(not frappe.db.table_exists(kind), "Unexpected existing table")
         if not apply:
             return False
         spec = dict(doctype="DocType", name=kind, custom=1, module="LMS", autoname="Prompt",
-                    fields=SCHEMAS[kind], permissions=[dict(role="System Manager", read=1,
+                    fields=schemas[kind], permissions=[dict(role="System Manager", read=1,
                                                             **dict.fromkeys(DENY, 0))],
                     allow_rename=0, track_changes=0, allow_import=0, sort_field="creation")
-        if kind == cert.TEMPLATE:
+        if kind == template:
             spec.update(title_field="title", show_title_field_in_link=1, search_fields="title")
         else:
             spec.update(sort_field="issued_at", search_fields="source_contact_id,member,certificate_template")
@@ -61,7 +61,7 @@ def schema(kind, apply):
     meta = frappe.get_doc("DocType", kind)
     require(meta.custom and meta.module == "LMS" and not meta.allow_rename, "Incompatible DocType")
     require([(f.fieldname, f.fieldtype) for f in meta.fields] ==
-            [(f["fieldname"], f["fieldtype"]) for f in SCHEMAS[kind]], "Schema mismatch")
+            [(f["fieldname"], f["fieldtype"]) for f in schemas[kind]], "Schema mismatch")
     if (apply and not frappe.db.count(kind) and len(meta.permissions) == 1
             and meta.permissions[0].role == "System Manager"
             and any(meta.permissions[0].get(k) for k in DENY)):

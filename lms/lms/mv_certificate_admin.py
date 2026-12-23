@@ -2,27 +2,26 @@
 import math
 import secrets
 
-if "TEMPLATE" not in globals():
+if "current_config" not in globals():
     from lms.lms.mv_certificates import (
-        ACCOUNT, BLOCKS, CUSTOMER_FIELDS, FONTS, ISSUE, NUMBER_PATTERN, NUMBER_TAG, SITE, TEMPLATE, _can_manage_registry,
-        _matches, _private, _registry_name, _require, _valid, base64, datetime,
+        ACCOUNT, BLOCKS, CUSTOMER_FIELDS, FONTS, IOMP_SITE, ISSUE, NUMBER_PATTERN, NUMBER_TAG, SITE, TEMPLATE,
+        TWO_LINE_NAME, _IMPORT_END, _ISSUE_SERIES, _can_manage_registry,
+        _matches, _private, _registry_name, _require, _valid, base64, current_config, datetime,
         frappe, hashlib, io, json, re, render,
     )
 
 _MAX_IMAGE = 6 * 1024 * 1024
-_PREVIEW_BASE = "https://" + SITE + "/api/method/lms.lms.mv_certificates."
 _NAME_FORMATS = (
     "{last_name} {name} {middle_name}", "{name} {middle_name} {last_name}",
     "{name} {last_name}", "{last_name} {name}", "{name} {middle_name}", "{name}",
 )
 _DATE_FORMATS = ("%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
-_ISSUE_SERIES = "MV Certificate:" + ACCOUNT + ":issue"
-_IMPORT_END = 175  # Verified original AVO IDs are exactly 1..175, including hidden numbers.
 
 
 def _manager():
-    _private()
+    school = _private()
     _require(_can_manage_registry())
+    return school
 
 
 def _check(ok, reason):
@@ -69,8 +68,15 @@ def _block(key, value, width, height):
                   size=_measure(value.get("size"), 1, min(240, height)),
                   max_width=_measure(value.get("max_width"), 1, width))
     if key == "name_block":
-        _check(value.get("pattern") in _NAME_FORMATS, "Выберите формат ФИО.")
-        result["pattern"] = value["pattern"]
+        pattern = value.get("pattern")
+        if pattern == TWO_LINE_NAME.replace("\\n", "\n"):
+            pattern = TWO_LINE_NAME
+        _check(pattern in _NAME_FORMATS or (pattern == TWO_LINE_NAME and current_config().site == IOMP_SITE),
+               "Выберите формат ФИО.")
+        result["pattern"] = pattern
+        if "decline" in value and current_config().site == IOMP_SITE:
+            _check(type(value["decline"]) is bool, "Проверьте настройку склонения ФИО.")
+            result["decline"] = value["decline"]
     elif key == "date_block":
         _check(value.get("format") in _DATE_FORMATS, "Выберите формат даты.")
         result["format"] = value["format"]
@@ -80,7 +86,7 @@ def _block(key, value, width, height):
         result["prefix"] = prefix
         pattern = _line(value.get("pattern", NUMBER_PATTERN), 100, "Шаблон номера", True)
         _check(sum(tag.startswith("0") for tag in NUMBER_TAG.findall(pattern)) == 1
-               and re.fullmatch(r"[0-9A-Za-zА-Яа-яЁё –—-]*", NUMBER_TAG.sub("", pattern)),
+               and re.fullmatch(r"[0-9A-Za-zА-Яа-яЁё №–—-]*", NUMBER_TAG.sub("", pattern)),
                "Укажите один тег номера, например {0000}. Для даты доступны {day}, {month}, {year}.")
         result["pattern"] = pattern
     return result
@@ -96,18 +102,21 @@ def _locked(kind, key, modified):
 
 def _next_issue_id():
     """Reserve one school-wide ID under a row lock until Frappe commits the issue."""
+    school = current_config()
+    _check(type(school.import_end) is int and 0 <= school.import_end <= 2_147_483_647,
+           "Сначала завершите сверку номеров выдачи этой школы.")
     frappe.db.sql(
         "INSERT INTO `tabSeries` (`name`, `current`) VALUES (%s, %s) "
         "ON DUPLICATE KEY UPDATE `current`=GREATEST(`current`, VALUES(`current`))",
-        (_ISSUE_SERIES, _IMPORT_END),
+        (school.issue_series, school.import_end),
     )
     current = frappe.db.sql(
-        "SELECT `current` FROM `tabSeries` WHERE `name`=%s FOR UPDATE", (_ISSUE_SERIES,)
+        "SELECT `current` FROM `tabSeries` WHERE `name`=%s FOR UPDATE", (school.issue_series,)
     )[0][0]
     while current < 2_147_483_647:
         current += 1
-        if not frappe.db.get_value(ISSUE, str(current), "name", for_update=True):
-            frappe.db.sql("UPDATE `tabSeries` SET `current`=%s WHERE `name`=%s", (current, _ISSUE_SERIES))
+        if not frappe.db.get_value(school.issue, str(current), "name", for_update=True):
+            frappe.db.sql("UPDATE `tabSeries` SET `current`=%s WHERE `name`=%s", (current, school.issue_series))
             return str(current)
     raise frappe.ValidationError("Исчерпан диапазон номеров выдачи.")
 
@@ -115,15 +124,17 @@ def _next_issue_id():
 def _write(kind, key, fields):
     # Only explicitly constructed fields reach Frappe. Do not grant generic Desk
     # write permissions that would bypass ownership, image and layout validation.
+    school = current_config()
+    _require(kind in (school.template, school.issue))
     if key:
         doc = frappe.get_doc(kind, key, for_update=True)
         doc.update(fields)
         doc.save(ignore_permissions=True)
     else:
         # A manual print override and a hidden number still belong to the same ledger.
-        key = _next_issue_id() if kind == ISSUE else str(secrets.randbelow(9 * 10**14) + 10**14)
-        suffix = "preview?template=" if kind == TEMPLATE else "pdf?issue="
-        fields["preview_url"] = _PREVIEW_BASE + suffix + key
+        key = _next_issue_id() if kind == school.issue else str(secrets.randbelow(9 * 10**14) + 10**14)
+        suffix = "preview?template=" if kind == school.template else "pdf?issue="
+        fields["preview_url"] = school.preview_base + suffix + key
         doc = frappe.get_doc({"doctype": kind, **fields})
         doc.insert(ignore_permissions=True, set_name=key)
     _check(doc.name == key, "Проверьте идентификатор записи.")
@@ -132,14 +143,14 @@ def _write(kind, key, fields):
 
 @frappe.whitelist(methods=["GET"])
 def template_detail(template: str):
-    _manager()
+    school = _manager()
     _check(_valid(template), "Выберите шаблон.")
-    item = frappe.db.get_value(TEMPLATE, template, ["title", "modified", "design_width", "artwork", *BLOCKS],
+    item = frappe.db.get_value(school.template, template, ["title", "modified", "design_width", "artwork", *BLOCKS],
                                as_dict=True)
     _check(item, "Шаблон недоступен.")
     return {"id": template, "modified": str(item.modified), "title": item.title,
             "design_width": item.design_width, "artwork": item.artwork,
-            "count": frappe.db.count(ISSUE, {"certificate_template": template}),
+            "count": frappe.db.count(school.issue, {"certificate_template": template}),
             **{k: json.loads(item[k]) for k in BLOCKS}}
 
 
@@ -172,14 +183,14 @@ def _artwork(encoded, existing):
 
 @frappe.whitelist(methods=["POST"])
 def save_template(payload: str):
-    _manager()
+    school = _manager()
     data = _payload(payload)
     key = data.get("id")
     if key:
-        _locked(TEMPLATE, key, data.get("modified"))
+        _locked(school.template, key, data.get("modified"))
     title = _line(data.get("title"), 140, "Название шаблона", True)
     width = _measure(data.get("design_width"), 100, 10000)
-    existing = frappe.db.get_value(TEMPLATE, key, "artwork", for_update=True) if key else None
+    existing = frappe.db.get_value(school.template, key, "artwork", for_update=True) if key else None
     encoded = data.get("artwork", existing)
     raw, w, h = _artwork(encoded, bool(existing and encoded == existing))
     blocks = {k: _block(k, data.get(k), width, width * h / w) for k in BLOCKS}
@@ -188,18 +199,18 @@ def save_template(payload: str):
     fields.update({k: json.dumps(b, ensure_ascii=False, separators=(",", ":")) for k, b in blocks.items()})
     render(fields, dict(last_name="Иванов", first_name="Иван", middle_name="Иванович"),
            "2001-02-03", None, serial_id="1")
-    return _write(TEMPLATE, key, fields)
+    return _write(school.template, key, fields)
 
 
 @frappe.whitelist(methods=["POST"])
 def search_students(query: str):
-    _manager()
+    school = _manager()
     text = _line(query, 140, "Поиск", True)
     _check(len(text) >= 2 or text.isdecimal(), "Введите не менее двух символов.")
     words = text.split()
     _check(len(words) <= 8 and not re.search(r"[%\\]", text), "Уточните запрос.")
     # Fixed predicates, parameterised values. No public directory, wildcard-only queries or query URLs.
-    values = [ACCOUNT]
+    values = [school.account]
     if text.isdecimal():
         condition = "custom_avo_contact_id = %s"
         values.append(text)
@@ -224,19 +235,31 @@ def _student(member):
            "Выберите ученика.")
     person = frappe.db.get_value("User", member, ["name", "enabled", "user_type", *CUSTOMER_FIELDS], as_dict=True)
     _check(person and person.enabled and person.user_type == "Website User"
-           and person.custom_avo_account in (None, "", ACCOUNT), "Этот ученик недоступен.")
+           and person.custom_avo_account in (None, "", current_config().account), "Этот ученик недоступен.")
     source = person.custom_avo_contact_id
     _check(not source or _matches(person, source), "Проверьте привязку контакта.")
     return {"member": person.name, "contact": None, "source_contact_id": source or ""}
 
 
+@frappe.whitelist(methods=["GET"])
+def issue_detail(issue: str):
+    """Private print overrides for a single IOMP issue editor, never for the directory."""
+    school = _manager()
+    _require(school.site == IOMP_SITE)
+    _check(_valid(issue), "Выберите выдачу.")
+    row = frappe.db.get_value(school.issue, issue, ["modified", *school.override_fields], as_dict=True)
+    _check(row, "Выдача недоступна.")
+    return {"id": issue, "modified": str(row.modified),
+            **{key: row.get(key) or "" for key in school.override_fields}}
+
+
 @frappe.whitelist(methods=["POST"])
 def save_issue(payload: str):
-    _manager()
+    school = _manager()
     data = _payload(payload)
     template, key = data.get("template"), data.get("id")
     _check(_valid(template), "Выберите шаблон.")
-    layout = frappe.db.get_value(TEMPLATE, template, ["number_block"], as_dict=True, for_update=True)
+    layout = frappe.db.get_value(school.template, template, ["number_block"], as_dict=True, for_update=True)
     _check(layout, "Выбранный шаблон недоступен.")
     stamp = data.get("issued_at")
     try:
@@ -244,24 +267,36 @@ def save_issue(payload: str):
         _check(when.year >= 1000 and str(when) == stamp, "Проверьте дату и время выдачи.")
     except (TypeError, ValueError):
         raise frappe.ValidationError("Проверьте дату и время выдачи.") from None
+    owner_fields = ("member", "contact", "source_contact_id")
+    previous = {}
     if key:
-        _locked(ISSUE, key, data.get("modified"))
+        _locked(school.issue, key, data.get("modified"))
+        previous = frappe.db.get_value(school.issue, key, [*owner_fields, "certificate_number"],
+                                       as_dict=True, for_update=True)
     # Omission on partial updates preserves the manual value. An explicit empty
     # field restores the original automatic number without consuming another ID.
-    previous = frappe.db.get_value(ISSUE, key, "certificate_number", for_update=True) if key else ""
-    number = _line(data.get("number", previous) or "", 140, "Номер")
+    number = _line(data.get("number", previous.get("certificate_number")) or "", 140, "Номер")
     if key and "member" not in data:
-        owner = frappe.db.get_value(ISSUE, key, ["member", "contact", "source_contact_id"],
-                                    as_dict=True, for_update=True)
+        owner = {field: previous[field] for field in owner_fields}
     else:
         owner = _student(data.get("member"))
-    return _write(ISSUE, key, {**owner, "certificate_template": template,
-                               "issued_at": stamp, "certificate_number": number})
+    changed = key and any((owner[k] or "") != (previous[k] or "") for k in owner_fields)
+    overrides = {}
+    for field in school.override_fields:
+        if field == "name_override" and changed:
+            # Never carry the former holder's printed name across an ownership
+            # change. Even a stale form posting the old override must not copy it.
+            overrides[field] = ""
+        elif field in data:
+            label = "ФИО на бланке" if field == "name_override" else "Дата на бланке"
+            overrides[field] = _line(data[field], 140, label)
+    return _write(school.issue, key, {**owner, **overrides, "certificate_template": template,
+                                     "issued_at": stamp, "certificate_number": number})
 
 
 @frappe.whitelist(methods=["POST"])
 def delete_issue(issue: str, modified: str):
-    _manager()
-    _locked(ISSUE, issue, modified)
-    frappe.delete_doc(ISSUE, issue, ignore_permissions=True)
+    school = _manager()
+    _locked(school.issue, issue, modified)
+    frappe.delete_doc(school.issue, issue, ignore_permissions=True)
     return {"id": issue}
