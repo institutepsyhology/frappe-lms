@@ -67,6 +67,90 @@ def _owns(row, user):
     return False
 
 
+def _can_read_registry():
+    """The participant directory is available to students. The private ledger is not."""
+    from lms.lms.personal_learning import is_personal_learning
+    from lms.lms.staff_policy import assigned_position
+
+    if is_personal_learning():
+        return False
+    if frappe.session.user == "Administrator":
+        return True
+    if "System Manager" not in frappe.get_roles():
+        return False
+    position = assigned_position()
+    if position is not None:
+        # Historical awards do not have an LMS course that could establish ownership.
+        if not position["active"] or position["scope"] != "All" or not {
+            ("contacts", "read"), ("course_access", "read")
+        }.issubset(position["permissions"]):
+            return False
+    return all(frappe.has_permission(dt, "read") for dt in (ISSUE, TEMPLATE))
+
+
+def _registry_name(person):
+    # Imported profiles occasionally have contact details in a name field.
+    parts = (" ".join((person.get(key) or "").split()) for key in NAME_FIELDS)
+    contact = r"@|(?:\d[\s()+.\-]*){7,}|https?://"
+    name = " ".join(part for part in parts if part and not re.search(contact, part, re.I))
+    return "" if re.search(contact, name, re.I) else name
+
+
+def _recipients(issues, kind, field):
+    links = {row[field] for row in issues if row[field]}
+    if not links:
+        return {}
+    return {
+        row.name: row for row in frappe.get_all(
+            kind, filters={"name": ["in", sorted(links)], "custom_avo_account": ACCOUNT},
+            fields=["name", *CUSTOMER_FIELDS], limit_page_length=0
+        )
+    }
+
+
+@frappe.whitelist(methods=["GET"])
+def registry():
+    """Return the fixed MV import in one request, without email, artwork or PDF data."""
+    _private()
+    if not _can_read_registry():
+        user = _user()
+        profile = user.custom_avo_contact_id if user and user.enabled else None
+        mine = my_issues(profile=profile) if _matches(user, profile) else []
+        return {"mode": "own" if mine else "native", "issues": mine}
+
+    templates = frappe.get_list(
+        TEMPLATE, fields=["name", "title", *BLOCKS], order_by="title asc", limit_page_length=0
+    )
+    issues = frappe.get_list(
+        ISSUE, fields=["name", "member", "contact", "issued_at", "certificate_template",
+                       "source_contact_id", "certificate_number"],
+        order_by="issued_at desc, name desc", limit_page_length=0
+    )
+    people = _recipients(issues, "User", "member")
+    contacts = _recipients(issues, "Contact", "contact")
+    designs = {t.name: {
+        "id": t.name, "title": t.title, "count": 0,
+        "fields": [label for field, label in zip(BLOCKS, ("ФИО", "Дата", "Номер"))
+                   if json.loads(t[field])["visible"]],
+    } for t in templates}
+    result = []
+    for row in issues:
+        design = designs.get(row.certificate_template)
+        if not design:
+            continue
+        design["count"] += 1
+        person = people.get(row.member) if row.member else contacts.get(row.contact)
+        matched = bool(_matches(person, row.source_contact_id))
+        result.append({
+            "id": row.name, "template": design["id"], "issued_at": str(row.issued_at),
+            "title": LEARNER_TITLES.get(design["id"], design["title"]),
+            "number": row.certificate_number or "",
+            "recipient": _registry_name(person) if matched else "",
+            "contact_id": row.source_contact_id, "available": matched,
+        })
+    return {"mode": "staff", "templates": list(designs.values()), "issues": result}
+
+
 @frappe.whitelist(methods=["GET"])
 def my_middle_name():
     _private()
@@ -191,7 +275,7 @@ def pdf(issue: str, download: str = "0"):
     _require(row)
     user = _user()
     if not _owns(row, user):
-        _require(frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles())
+        _require(_can_read_registry())
         kind, link = ("User", row.member) if row.member else ("Contact", row.contact)
         _require(link)
         user = frappe.db.get_value(kind, link, CUSTOMER_FIELDS, as_dict=True)
@@ -203,7 +287,7 @@ def pdf(issue: str, download: str = "0"):
 @frappe.whitelist(methods=["GET"])
 def preview(template: str):
     _private()
-    _require(_valid(template) and (frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles()))
+    _require(_valid(template) and _can_read_registry())
     artwork = _template(template)
     _require(artwork)
     person = dict(last_name="Иванов", first_name="Иван", middle_name="Иванович")

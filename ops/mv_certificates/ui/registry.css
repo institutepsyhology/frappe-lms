@@ -1,0 +1,175 @@
+.mv-registry {
+  --mvr-line: color-mix(in srgb, currentColor 12%, transparent);
+  --mvr-soft: color-mix(in srgb, currentColor 4%, transparent);
+  --mvr-muted: color-mix(in srgb, currentColor 68%, transparent);
+  --mvr-accent: #59398d;
+  --mvr-gap: 20px;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: mv-registry / inline-size;
+  font-size: 14px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+[data-theme="dark"] .mv-registry, .dark .mv-registry { --mvr-accent: #c6affc }
+.mv-registry > header { flex: none }
+.mv-registry > nav {
+  display: flex;
+  flex: none;
+  gap: 24px;
+  padding: 0 var(--mvr-gap);
+  border-bottom: 1px solid var(--mvr-line);
+  overflow-x: auto;
+}
+.mv-registry > nav button {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 14px 0 12px;
+  gap: 7px;
+  border-bottom: 2px solid transparent;
+  color: var(--mvr-muted);
+  font-weight: 500;
+}
+.mv-registry > nav button span {
+  padding: 1px 7px;
+  font-size: 12px;
+  border-radius: 12px;
+  background: var(--mvr-soft);
+}
+.mv-registry > nav button[aria-pressed=true] {
+  color: var(--mvr-accent);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.mv-registry > nav button[aria-pressed=true] span { background: color-mix(in srgb, currentColor 10%, transparent) }
+.mv-registry > nav button:hover { color: var(--mvr-accent) }
+.mv-registry .mvr-btn, .mv-registry .mvr-filters > :is(select,label) {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  background-color: transparent;
+  border: 1px solid var(--mvr-line);
+  border-radius: 7px;
+  padding: 6px 9px;
+  min-height: 32px;
+  white-space: nowrap;
+  text-decoration: none;
+}
+.mv-registry .mvr-btn:hover { background-color: var(--mvr-soft); color: var(--mvr-accent) }
+.mv-registry .mvr-btn:disabled { opacity: .38; cursor: default }
+.mv-registry .mvr-btn:focus-visible, .mv-registry .mvr-filters > :focus-within {
+  outline: 2px solid var(--mvr-accent);
+  outline-offset: 1px;
+}
+.mv-registry .mvr-filters {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 16px var(--mvr-gap);
+}
+.mv-registry .mvr-filters > label { flex: 1; min-width: 0; max-width: 440px; margin: 0 }
+.mv-registry .mvr-filters svg { flex: none; color: var(--mvr-muted) }
+.mv-registry .mvr-filters input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  font-weight: 400;
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.mv-registry .mvr-filters input::placeholder { color: var(--mvr-muted) }
+.mv-registry .mvr-filters > select {
+  display: block;
+  padding-right: 28px;
+  width: min(38%, 270px);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  background-position: right 8px center;
+  cursor: pointer;
+  font-weight: 400;
+}
+.mv-registry .mvr-head, .mv-registry .mvr-row {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 100px 95px;
+  column-gap: 20px;
+  align-items: center;
+  padding: 12px var(--mvr-gap);
+  border-bottom: 1px solid var(--mvr-line);
+}
+.mv-registry .mvr-head {
+  flex: none;
+  font-weight: 500;
+  font-size: 12px;
+  padding-block: 8px;
+  color: var(--mvr-muted);
+  background: var(--mvr-soft);
+  border-top: 1px solid var(--mvr-line);
+}
+.mv-registry .mvr-head span, .mv-registry .mvr-row > :is(time,span,button) { justify-self: center }
+.mv-registry .mvr-head span:last-child { justify-self: end }
+.mv-registry .mvr-list { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain }
+.mv-registry .mvr-list ul { list-style: none; padding: 0; margin: 0 }
+.mv-registry .mvr-row:hover { background: var(--mvr-soft) }
+.mv-registry .mvr-description { display: grid; gap: 3px; overflow-wrap: anywhere }
+.mv-registry .mvr-description strong { font-weight: 600 }
+.mv-registry .mvr-description span, .mv-registry .mvr-zero,
+.mv-registry .mvr-row time, .mv-registry > footer { font-size: 13px }
+.mv-registry .mvr-description span, .mv-registry .mvr-zero,
+.mv-registry > footer > span { color: var(--mvr-muted) }
+.mv-registry .mvr-actions { display: flex; justify-content: flex-end; gap: 5px; font-size: 12px }
+.mv-registry .mvr-actions > a:first-child, .mv-registry .mvr-row > button {
+  color: var(--mvr-accent);
+  font-weight: 600;
+}
+.mv-registry .mvr-row > button { min-width: 42px }
+.mv-registry > footer {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: none;
+  padding: 9px var(--mvr-gap);
+  border-top: 1px solid var(--mvr-line);
+}
+.mv-registry > footer > span { margin-right: auto }
+.mv-registry .mvr-status { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 36px 16px }
+.mv-registry .mvr-native { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto }
+.mv-registry .mvr-native header.header-frame { display: none }
+@container mv-registry (max-width: 650px) {
+  .mv-registry .mvr-head, .mv-registry .mvr-row {
+    grid-template-columns: minmax(0,1fr) 80px 90px;
+    column-gap: 10px;
+  }
+  .mv-registry .mvr-actions > a { padding-inline: 8px }
+}
+@container mv-registry (max-width: 470px) {
+  .mv-registry > nav, .mv-registry .mvr-row, .mv-registry .mvr-filters,
+  .mv-registry > footer { --mvr-gap: 12px }
+  .mv-registry > nav { gap: 15px }
+  .mv-registry > nav button { font-size: 13px; gap: 4px }
+  .mv-registry > nav button span { padding-inline: 5px }
+  .mv-registry .mvr-head { display: none }
+  .mv-registry .mvr-row { grid-template-columns: 1fr auto; row-gap: 8px }
+  .mv-registry .mvr-description { grid-column: 1 / -1 }
+  .mv-registry .mvr-row > :is(time,span,button) { justify-self: start }
+  .mv-registry .mvr-row > :is(.mvr-zero,button)::before { content: 'Выдано ' }
+  .mv-registry .mvr-filters { flex-wrap: wrap; padding-block: 10px; border-bottom: 1px solid var(--mvr-line) }
+  .mv-registry .mvr-filters > label { flex-basis: 210px }
+  .mv-registry .mvr-filters > select { flex: 1 1 130px; min-width: 0; max-width: 100% }
+}
+@media (max-width: 639px) {
+  .mv-registry .mvr-list { flex: auto; overflow: visible }
+}
