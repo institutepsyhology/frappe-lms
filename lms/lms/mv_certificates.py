@@ -17,6 +17,8 @@ FONTS = {"arial": ("DejaVu Sans", False), "timesbd": ("DejaVu Serif", True)}
 NAME_FIELDS = ("last_name", "first_name", "middle_name")
 CUSTOMER_FIELDS = [*NAME_FIELDS, "custom_avo_account", "custom_avo_contact_id"]
 BLOCKS = ("name_block", "date_block", "number_block")
+NUMBER_PATTERN = "{0000}"
+NUMBER_TAG = re.compile(r"\{(0{1,20}|day|month|year)\}")
 # Use the printed programme names on student cards. The Desk retains the
 # original administrative names, which include internal marketing labels.
 LEARNER_TITLES = {
@@ -124,6 +126,18 @@ def _registry_name(person):
     return "" if re.search(contact, name, re.I) else name
 
 
+def _certificate_number(block, issued_at, serial, override):
+    """Resolve the printed value without consuming a sequence in a read request."""
+    if override:
+        return str(override)
+    if not block["visible"] or not serial:
+        return ""
+    stamp = datetime.fromisoformat(str(issued_at))
+    tokens = {"day": f"{stamp.day:02}", "month": f"{stamp.month:02}", "year": f"{stamp.year:04}"}
+    return NUMBER_TAG.sub(lambda match: tokens.get(match[1], str(serial).zfill(len(match[1]))),
+                          block.get("pattern", NUMBER_PATTERN))
+
+
 def _recipients(issues, kind, field):
     links = {row[field] for row in issues if row[field]}
     if not links:
@@ -155,8 +169,11 @@ def registry():
     )
     people = _recipients(issues, "User", "member")
     contacts = _recipients(issues, "Contact", "contact")
+    numbering = {t.name: json.loads(t.number_block) for t in templates}
     designs = {t.name: {
         "id": t.name, "title": t.title, "count": 0,
+        "number_pattern": (numbering[t.name].get("pattern", NUMBER_PATTERN)
+                           if numbering[t.name]["visible"] else ""),
         "fields": [label for field, label in zip(BLOCKS, ("ФИО", "Дата", "Номер"))
                    if json.loads(t[field])["visible"]],
     } for t in templates}
@@ -171,7 +188,8 @@ def registry():
         result.append({
             "id": row.name, "template": design["id"], "issued_at": str(row.issued_at),
             "title": _learner_title(design["id"], design["title"]),
-            "number": row.certificate_number or "",
+            "number": _certificate_number(numbering[design["id"]], row.issued_at, row.name, row.certificate_number),
+            "number_override": row.certificate_number or "",
             "modified": str(row.modified),
             "recipient": _registry_name(person) if matched else "",
             "contact_id": row.source_contact_id, "available": matched,
@@ -251,7 +269,7 @@ def _draw(ctx, block, text, scale):
     ctx.show_text(text)
 
 
-def render(template, person, issued_at, number):
+def render(template, person, issued_at, number, *, serial_id=None):
     """Only the blank artwork is persisted. The output buffer belongs to this call."""
     import cairocffi as cairo
     from PIL import Image
@@ -282,7 +300,8 @@ def render(template, person, issued_at, number):
         when = datetime.fromisoformat(str(issued_at))
         _draw(ctx, date, when.strftime(date["format"]), scale)
     if serial["visible"]:
-        _draw(ctx, serial, serial.get("prefix", "") + str(number or "") if number else "", scale)
+        value = _certificate_number(serial, issued_at, serial_id, number)
+        _draw(ctx, serial, serial.get("prefix", "") + value if value else "", scale)
     ctx.show_page()
     page.finish()
     return data.getvalue()
@@ -316,7 +335,7 @@ def pdf(issue: str, download: str = "0"):
         _require(link)
         user = frappe.db.get_value(kind, link, CUSTOMER_FIELDS, as_dict=True)
         _require(_recipient_matches(user, row))
-    data = render(_template(row.certificate_template), user, row.issued_at, row.certificate_number)
+    data = render(_template(row.certificate_template), user, row.issued_at, row.certificate_number, serial_id=issue)
     _respond(data, "certificate-" + issue, download)
 
 
@@ -327,4 +346,4 @@ def preview(template: str):
     artwork = _template(template)
     _require(artwork)
     person = dict(last_name="Иванов", first_name="Иван", middle_name="Иванович")
-    _respond(render(artwork, person, "2001-02-03", "0001"), "sample-" + template, "0")
+    _respond(render(artwork, person, "2001-02-03", None, serial_id="1"), "sample-" + template, "0")

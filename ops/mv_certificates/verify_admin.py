@@ -105,6 +105,23 @@ def student_copy(owner, other, issue):
         frappe.set_user("Administrator")
 
 
+def check_automatic(issue, expected):
+    result = call(cert.registry)
+    item = next(r for r in result["issues"] if r["id"] == issue["id"])
+    check(item["number"] == expected and item["number_override"] == "", "Wrong automatic number")
+    check(item["issued_at"] == STAMP and item["modified"] == issue["modified"], "Changed issue")
+    for mode in ("0", "1"):
+        call(cert.pdf, issue=issue["id"], download=mode)
+        reader = PdfReader(BytesIO(frappe.local.response.filecontent))
+        text = "".join(reader.pages[0].extract_text().split())
+        check(expected in text and "29.02.2020" in text, "Automatic PDF number or issue date changed")
+
+
+def series_value():
+    rows = frappe.db.sql("SELECT `current` FROM `tabSeries` WHERE `name`=%s", (cert._ISSUE_SERIES,))
+    return rows[0][0] if rows else None
+
+
 def exercise(created):
     validation = frappe.ValidationError
     stale = frappe.TimestampMismatchError
@@ -147,31 +164,49 @@ def exercise(created):
     width = float(template["design_width"])
     serial = {key: date[key] for key in ("font", "size", "color", "visible", "y")}
     serial.update(x=round(width * (0.66 if date["x"] < width / 2 else 0.1), 2),
-                  align="left", max_width=round(width * 0.23, 2), prefix="N-")
+                  align="left", max_width=round(width * 0.23, 2), pattern="MV-{year}-{month}{day}-{0000}")
     numbered = dict(template, title=template["title"] + " 2", number_block=serial)
     new_issue = dict(template=template["id"], member=owner.member, issued_at=STAMP, number="")
     save(cert.save_issue, dict(new_issue, issued_at="2020-02-31 00:00:00"), validation)
     blank = save(cert.save_issue, new_issue)
     check(blank["id"] not in created["before_issues"], "Issue creation did not allocate a fresh ID")
     created["issues"].add(blank["id"])
-    save(cert.save_template, numbered, validation)
+    first_number = max(created["series"] or 0, cert._IMPORT_END) + 1
+    check(int(blank["id"]) == first_number, "Wrong first number after migration")
+    for bad in ("{bad}", "ABC", "{000}-{00}", "{0000}/{day}", "{0}" * 50):
+        save(cert.save_template, dict(numbered, number_block=dict(serial, pattern=bad)), validation)
     detail = call(cert.template_detail, template=template["id"])
     check(detail["count"] == 1 and not detail["number_block"]["visible"]
           and detail["modified"] == template["modified"], "Rejected change affected template")
-    check(call(cert.delete_issue, issue=blank["id"], modified=blank["modified"])["id"] == blank["id"],
-          "Blank issue deletion failed")
     updated = save(cert.save_template, numbered)
     check(updated["id"] == saved["id"] and updated["modified"] != saved["modified"], "No template update")
     save(cert.save_template, template, stale)
     numbered.update(updated)
     detail = call(cert.template_detail, template=updated["id"])
-    check(detail["number_block"]["visible"] and detail["count"] == 0
+    check(detail["number_block"]["visible"] and detail["count"] == 1
           and detail["title"] == numbered["title"] and detail["artwork"] == created_artwork,
           "Incorrect template after update")
 
-    save(cert.save_issue, new_issue, validation)
+    check_automatic(blank, f"MV-2020-0229-{first_number:04d}")
+    check(series_value() == first_number, "Reading a PDF advanced the counter")
+    check(call(cert.delete_issue, issue=blank["id"], modified=blank["modified"])["id"] == blank["id"],
+          "Blank issue deletion failed")
+
+    # A different template, mask and recipient still use the next school-wide ID.
+    second = dict(template, title="Проверка МВ " + token_hex(6), artwork=created_artwork,
+                  number_block=dict(serial, pattern="B-{000000}"))
+    for key in ("id", "modified"):
+        second.pop(key)
+    created["other_template"] = save(cert.save_template, second)["id"]
+    another = save(cert.save_issue, dict(new_issue, template=created["other_template"], member=other.member))
+    created["issues"].add(another["id"])
+    check(int(another["id"]) == first_number + 1, "Deleted number reused or sequence reset")
+    check_automatic(another, f"B-{first_number + 1:06d}")
+    check(cert._certificate_number({"visible": True, "pattern": "{0}"}, STAMP, "123", "") == "123",
+          "Number was truncated")
     new_issue["number"] = "00128"
     issued = save(cert.save_issue, new_issue)
+    check(int(issued["id"]) == first_number + 2, "Manual override changed the sequence")
     check(issued["id"] not in created["before_issues"], "Refusing to touch existing issue")
     created["issues"].add(issued["id"])
     first = dict(new_issue, **issued)
@@ -194,8 +229,12 @@ def exercise(created):
     items = [r for r in registry["issues"] if r["id"] == issued["id"]]
     check(len(items) == 1 and items[0]["modified"] == reassigned["modified"]
           and items[0]["issued_at"] == STAMP and items[0]["number"] == SERIAL
+          and items[0]["number_override"] == SERIAL
           and items[0]["contact_id"] == other.source_contact_id, "Wrong registry entry after download")
-    removed = call(cert.delete_issue, issue=issued["id"], modified=reassigned["modified"])
+    restored = save(cert.save_issue, dict(edit, **reassigned, number="  "))
+    check_automatic(restored, f"MV-2020-0229-{first_number + 2:04d}")
+    check(series_value() == first_number + 2, "Editing changed the sequence")
+    removed = call(cert.delete_issue, issue=issued["id"], modified=restored["modified"])
     check(removed["id"] == issued["id"] and not frappe.db.exists(cert.ISSUE, issued["id"]), "Deletion failed")
     check(call(cert.template_detail, template=template["id"])["count"] == 0, "Wrong final issue count")
 
@@ -212,7 +251,7 @@ def verify():
     db = frappe.local.db
     check(not db.transaction_writes, "A clean bench session is required")
     previous = frappe.session.user
-    created = {"issues": set()}
+    created = {"issues": set(), "series": series_value()}
     try:
         frappe.set_user("Administrator")
         db.begin()
@@ -227,8 +266,10 @@ def verify():
         frappe.local.response = frappe._dict()
         frappe.set_user(previous)
     check(not db.exists(cert.TEMPLATE, created["template"]), "Test template survived rollback")
+    check(not db.exists(cert.TEMPLATE, created["other_template"]), "Other test template survived rollback")
+    check(series_value() == created["series"], "Sequence survived rollback")
     check(all(not db.exists(cert.ISSUE, key) for key in created["issues"]), "Test issue survived rollback")
-    print("Passed admin CRUD, ownership, date, number, stale writes, input checks, permissions and rollback")
+    print("Passed admin CRUD, shared sequence, masks, overrides, date, stale writes, access and series rollback")
 
 
 if __name__ == "__main__":

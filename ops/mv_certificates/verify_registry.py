@@ -60,7 +60,7 @@ def verify():
               "Unexpected admin response")
         counts = Counter(r.certificate_template for r in rows)
         expected_templates = {
-            t.name: {"id": t.name, "title": t.title, "count": counts[t.name],
+            t.name: {"id": t.name, "title": t.title, "count": counts[t.name], "number_pattern": "",
                      "fields": [label for key, label in zip(cert.BLOCKS, ("ФИО", "Дата", "Номер"))
                                 if json.loads(t[key])["visible"]]}
             for t in designs
@@ -87,7 +87,8 @@ def verify():
             # and any auxiliary fields such as email, phone, artwork or attachments.
             check(item == {"id": row.name, "template": row.certificate_template,
                            "issued_at": str(row.issued_at), "title": title,
-                           "number": row.certificate_number or "", "recipient": recipient, "modified": str(row.modified),
+                           "number": row.certificate_number or "", "number_override": row.certificate_number or "",
+                           "recipient": recipient, "modified": str(row.modified),
                            "contact_id": row.source_contact_id, "available": True}, "Unexpected issue data")
             if row.member:
                 enabled[row.member] = person.enabled

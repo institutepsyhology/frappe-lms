@@ -3,6 +3,7 @@ function mvAdmin(state, reload) {
   const modal = ref(null)
   const notice = ref('')
   const fields = { name_block: 'ФИО', date_block: 'Дата', number_block: 'Номер' }
+  const defaultPattern = '{0000}'
   const post = (method, args) => request('lms.lms.mv_certificates.' + method, args)
   let timer, noticeTimer, loadedAt = Date.now()
 
@@ -28,7 +29,7 @@ function mvAdmin(state, reload) {
     modal.value = {
       kind: 'issue', row, query: '', hits: [], choose: !row, student: null,
       data: {
-        template: row?.template || '', number: row?.number || '',
+        template: row?.template || '', number: row?.number_override || '',
         issued_at: row ? row.issued_at : new Date(now).toISOString().slice(0, 19).replace('T', ' '),
         ...(row ? { id: row.id, modified: row.modified } : {}),
       },
@@ -115,6 +116,8 @@ function mvAdmin(state, reload) {
     const list = state.value.templates
     const chosen = list.find(t => t.id === m.data.template)
     const numbered = chosen?.fields.includes('Номер')
+    const current = m.row?.template === chosen?.id && !m.row?.number_override ? m.row?.number : ''
+    const pattern = chosen?.number_pattern || defaultPattern
     return [
       chooseStudent(m),
       selectOne('Шаблон', m.data, 'template', [['', 'Выберите шаблон'],
@@ -123,8 +126,10 @@ function mvAdmin(state, reload) {
         m.data.issued_at = value.replace('T', ' ') + (value.length === 16 ? ':00' : '')
       }, { type: 'datetime-local', step: 1, required: true }),
       input('Номер сертификата', m.data.number, value => { m.data.number = value },
-        { maxlength: 140, required: !!numbered, placeholder: numbered ? 'Обязателен для этого шаблона' : 'Необязательно' }),
-      chosen && !numbered && node('small', null, 'В этом шаблоне номер не выводится на бланк.'),
+        { maxlength: 140, placeholder: current || 'Автоматически' }),
+      chosen && node('small', { style: { overflowWrap: 'anywhere' } }, numbered
+        ? 'Оставьте поле пустым, и номер подставится автоматически по шаблону «' + pattern + '». Можно указать свой номер.'
+        : 'В этом шаблоне номер не выводится на бланк. Выдача учитывается в общей нумерации МВ.'),
       node('div', { class: 'mva-note' }, m.row && m.student
         ? 'После сохранения сертификат будет доступен выбранному ученику. У прежнего получателя он исчезнет.'
         : 'При открытии PDF система подставит ФИО из профиля ученика и указанную здесь дату выдачи.'),
@@ -138,9 +143,11 @@ function mvAdmin(state, reload) {
       name_block: { ...base, size: 20, align: 'center', pattern: '{last_name} {name} {middle_name}',
         x: w / 2, y: m.height * .45, max_width: w * .75 },
       date_block: { ...base, format: '%d.%m.%Y', x: w * .7, y: m.height * .8, max_width: w * .22 },
-      number_block: { ...base, prefix: '№ ', visible: false, x: w * .12, y: m.height * .8, max_width: w * .28 },
+      number_block: { ...base, pattern: defaultPattern, visible: false, x: w * .12, y: m.height * .8, max_width: w * .28 },
     }
     for (const key of Object.keys(fields)) m.data[key] = { ...defaults[key], ...m.data[key] }
+    // Keep any existing literal prefix separate from the editable numbering pattern.
+    if (!m.data.number_block.pattern) m.data.number_block.pattern = defaultPattern
   }
 
   async function template(row) {
@@ -211,9 +218,38 @@ function mvAdmin(state, reload) {
     }
   }
 
+  function patternError(pattern) {
+    if (!pattern || pattern.length > 100) return 'Введите шаблон номера длиной до 100 символов.'
+    if (!/^(?:[A-Za-zА-Яа-яЁё0-9 –—-]|\{(?:day|month|year|0{1,20})\})+$/u.test(pattern))
+      return 'Допустимы латиница, кириллица, цифры, пробелы, дефис, тире и теги даты и номера.'
+    if (pattern.match(/\{0{1,20}\}/g)?.length !== 1)
+      return 'Добавьте один тег номера из 1–20 нулей в фигурных скобках, например {0000}.'
+    return ''
+  }
+
+  function numberSample(block) {
+    if (patternError(block.pattern)) return ''
+    const date = { day: '03', month: '02', year: '2001' }
+    return (block.prefix || '') + block.pattern.trim().replace(/\{(day|month|year|0{1,20})\}/g,
+      (_, tag) => date[tag] ?? '1'.padStart(tag.length, '0'))
+  }
+
+  function numberFields(m, block) {
+    const error = patternError(block.pattern)
+    return node('div', { class: 'mva-field' }, [
+      input('Шаблон номера сертификата', block.pattern, value => {
+        block.pattern = value
+        m.error = ''
+      }, { maxlength: 100, required: true, 'aria-invalid': !!error, 'aria-describedby': 'mva-number-sample' }),
+      node('small', null, 'Счётчик общий для МВ. Вставьте один тег номера из 1–20 нулей, например {0000}. Для даты выдачи используйте {day}, {month}, {year}.'),
+      node('small', { id: 'mva-number-sample', role: 'status', style: { overflowWrap: 'anywhere' } },
+        error || ['Пример для 03.02.2001 и номера 1 — ', node('strong', null, numberSample(block))]),
+    ])
+  }
+
   function sample(key, b) {
     if (key === 'date_block') return b.format.replace('%d', '03').replace('%m', '02').replace('%Y', '2001')
-    if (key === 'number_block') return b.prefix + '0001'
+    if (key === 'number_block') return numberSample(b)
     return b.pattern.replace('{name}', 'Иван').replace('{last_name}', 'Иванов').replace('{middle_name}', 'Иванович')
   }
 
@@ -267,7 +303,7 @@ function mvAdmin(state, reload) {
         ['%d.%m.%Y', '03.02.2001'], ['%d/%m/%Y', '03/02/2001'],
         ['%d-%m-%Y', '03-02-2001'], ['%Y-%m-%d', '2001-02-03'],
       ]),
-      number_block: () => input('Префикс', b.prefix, v => { b.prefix = v }, { maxlength: 32 }),
+      number_block: () => numberFields(m, b),
     }
     return node('div', { class: 'mva-block', key: m.active }, [
       node('div', { class: 'mva-tabs' }, Object.entries(fields).map(([key, name]) =>
@@ -319,6 +355,12 @@ function mvAdmin(state, reload) {
     if (m.saving || m.reading || m.loading || m.failed) return
     const template = m.kind === 'template'
     if (!m.remove && !template && m.choose) { m.error = 'Выберите ученика из списка.'; return }
+    const error = template && patternError(m.data.number_block.pattern)
+    if (error) {
+      m.active = 'number_block'
+      m.error = error
+      return
+    }
     if (template && !m.image) { m.error = 'Загрузите фон сертификата.'; return }
     m.error = ''
     m.saving = true

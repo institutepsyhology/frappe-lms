@@ -47,7 +47,7 @@ function issueRow(item, staff, personal, admin) {
     node('div', { class: 'mvr-description' }, [
       staff && node('strong', null, item.recipient || 'Контакт №' + item.contact_id),
       node(staff ? 'span' : 'strong', null, item.title),
-      item.number && node('small', null, '№ ' + item.number),
+      staff && node('small', null, 'Выдача №' + item.id + (item.number ? ' · Номер ' + item.number : '')),
     ]),
     node('time', { datetime: item.issued_at.slice(0, 10), title: 'Дата выдачи' }, date),
     node('div', { class: 'mvr-actions' }, [
@@ -173,6 +173,7 @@ export default {
         if (!words.length) return true
         const parts = templates ? [item.title, item.id, ...item.fields] : [
           item.recipient, item.title, titles.get(item.template), item.number, issueDate(item), item.contact_id,
+          data.mode === 'staff' ? '№' + item.id : '',
         ]
         const target = normalized(parts.join(' '))
         return words.every(word => target.includes(word))

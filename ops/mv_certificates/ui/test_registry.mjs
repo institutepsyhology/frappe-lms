@@ -29,15 +29,15 @@ const staff = {
   can_manage: true,
   server_time: '2026-12-24 00:10:01',
   templates: [
-    { id: '12', title: 'Тестовый макет', fields: ['ФИО', 'Дата'], count: 1 },
-    { id: '43', title: 'Второй', fields: ['Дата'], count: 1 },
-    { id: '58', title: 'Запасной', fields: [], count: 0 },
+    { id: '12', title: 'Тестовый макет', fields: ['ФИО', 'Дата', 'Номер'], count: 1, number_pattern: 'МВ-{year}-{0000}' },
+    { id: '43', title: 'Второй', fields: ['Дата'], count: 1, number_pattern: '' },
+    { id: '58', title: 'Запасной', fields: [], count: 0, number_pattern: '' },
   ],
   issues: [
     { ...ordinary, template: '12', recipient: 'Тестов Ёж', contact_id: '705', available: true, number: 'А-08',
-      modified: '2026-12-22 15:42:11.024567' },
+      number_override: 'А-08', modified: '2026-12-22 15:42:11.024567' },
     { id: '102', title: 'Введение', template: '43', recipient: '', contact_id: '706',
-      available: false, number: '', issued_at: '2020-01-01 00:00:00', modified: '2026-12-23 12:01:02.000123' },
+      available: false, number: '', number_override: '', issued_at: '2020-01-01 00:00:00', modified: '2026-12-23 12:01:02.000123' },
   ],
 }
 const response = message => ({ ok: true, json: async () => ({ message }) })
@@ -227,7 +227,58 @@ test('editing only the serial preserves the original date and does not reassign 
   assert.ok(!app.dialog())
 })
 
-test('a new issue uses the selected student, template, serial and server time', async t => {
+test('editing an automatic number never freezes its display value as a manual override', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const auto = { ...staff.issues[0], number: 'МВ-2020-12345', number_override: '' }
+  const app = mount({ ...staff, issues: [auto] })
+  await app.ready
+  assert.match(app.text(), /МВ-2020-12345/)
+  await click(app.byLabel('Редактировать выдачу №101'))
+  const field = app.byLabel('Номер сертификата').props
+  assert.equal(field.value, '')
+  assert.equal(field.placeholder, auto.number)
+  assert.ok(!field.required)
+  await submit(app, 'Сохранить')
+  const [[method, args]] = app.calls
+  assert.equal(method, 'lms.lms.mv_certificates.save_issue')
+  assert.deepEqual(JSON.parse(args.payload), {
+    id: auto.id, modified: auto.modified, issued_at: ordinary.issued_at, template: '12', number: '',
+  })
+})
+
+test('clearing a manual override explicitly requests automatic numbering again', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const app = mount(staff)
+  await app.ready
+  await click(app.byLabel('Редактировать выдачу №101'))
+  const field = app.byLabel('Номер сертификата').props
+  assert.equal(field.value, 'А-08')
+  field.onInput(event(''))
+  await submit(app, 'Сохранить')
+  const [[method, args]] = app.calls
+  assert.equal(method, 'lms.lms.mv_certificates.save_issue')
+  assert.equal(JSON.parse(args.payload).number, '')
+  assert.equal(JSON.parse(args.payload).issued_at, ordinary.issued_at)
+})
+
+test('choosing a template explains automatic numbering only for a visible number', async () => {
+  const app = mount(staff)
+  await app.ready
+  await click(app.action('Выдать сертификат'))
+  app.byLabel('Шаблон').props.onChange(event('12'))
+  const field = app.byLabel('Номер сертификата').props
+  assert.equal(field.value, '')
+  assert.equal(field.placeholder, 'Автоматически')
+  assert.ok(!field.required)
+  assert.match(text(app.dialog()), /автоматически по шаблону «МВ-\{year\}-\{0000\}»/)
+  assert.match(text(app.dialog()), /свой номер/)
+  app.byLabel('Шаблон').props.onChange(event('43'))
+  assert.match(text(app.dialog()), /номер не выводится на бланк/)
+  assert.doesNotMatch(text(app.dialog()), /МВ-\{year\}/)
+  assert.deepEqual(app.calls, [])
+})
+
+test('a new issue accepts an empty number with the selected student, template and server time', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   t.mock.method(Date, 'now', () => 1770000000000)
   const app = mount(staff)
@@ -239,13 +290,12 @@ test('a new issue uses the selected student, template, serial and server time', 
   assert.deepEqual(app.calls, [['lms.lms.mv_certificates.search_students', { query: '901' }]])
   await click(nodes(app.dialog()).find(el => el.tag === 'button' && text(el).includes('Проверочный Ученик')))
   app.byLabel('Шаблон').props.onChange(event('12'))
-  app.byLabel('Номер сертификата').props.onInput(event('00130'))
   await submit(app, 'Выдать')
   assert.equal(app.calls.length, 2)
   const [method, args] = app.calls[1]
   assert.equal(method, 'lms.lms.mv_certificates.save_issue')
   assert.deepEqual(JSON.parse(args.payload), {
-    member: 'student@example.invalid', issued_at: staff.server_time, template: '12', number: '00130',
+    member: 'student@example.invalid', issued_at: staff.server_time, template: '12', number: '',
   })
   assert.match(app.text(), /Сертификат выдан/)
   assert.ok(!app.dialog())
@@ -266,6 +316,43 @@ test('template creation requires artwork and the template dialog can be cancelle
   assert.deepEqual(app.calls, [])
 })
 
+test('new templates show a live example and reject unsupported or ambiguous number patterns', async () => {
+  const app = mount(staff, { tab: 'templates' })
+  await app.ready
+  await click(app.action('Добавить шаблон'))
+  await click(button(app.dialog(), 'Номер'))
+  const pattern = () => app.byLabel('Шаблон номера сертификата')?.props
+  assert.ok(!pattern())
+  const toggle = nodes(app.dialog()).find(el => el.props.type === 'checkbox')
+  toggle.props.onChange({ target: { checked: true } })
+  assert.equal(pattern().value, '{0000}')
+  assert.equal(pattern().maxlength, 100)
+  assert.ok(!app.byLabel('Префикс'))
+  const sample = () => nodes(app.dialog()).find(el => el.props.id === 'mva-number-sample')
+  assert.match(text(sample()), /03\.02\.2001.*0001/)
+  for (const [mask, expected] of [
+    ['{0}', '1'], ['{0000}', '0001'], ['{00000000000000000000}', '00000000000000000001'],
+    ['  Ёж {00}  ', 'Ёж 01'],
+    ['МВ 3–{day}-{month}-{year}—A{000}', 'МВ 3–03-02-2001—A001'],
+    ['X'.repeat(97) + '{0}', 'X'.repeat(97) + '1'],
+  ]) {
+    pattern().onInput(event(mask))
+    assert.equal(pattern()['aria-invalid'], false)
+    assert.equal(text(nodes(sample()).find(el => el.tag === 'strong')), expected)
+  }
+  for (const invalid of [
+    '', '{number}', '{YEAR}-{000}', '{000}-{0}', 'МВ-{day}', 'А/{000}', '{000000000000000000000}',
+    '{00{day}0}', 'X'.repeat(98) + '{0}',
+  ]) {
+    pattern().onInput(event(invalid))
+    assert.equal(pattern()['aria-invalid'], true)
+    assert.ok(!nodes(sample()).some(el => el.tag === 'strong'))
+  }
+  await submit(app, 'Добавить')
+  assert.match(text(app.dialog()), /до 100 символов/)
+  assert.deepEqual(app.calls, [])
+})
+
 test('editing a template keeps its version and background while moving a field on the preview', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const previousImage = globalThis.Image
@@ -280,7 +367,7 @@ test('editing a template keeps its version and background while moving a field o
   }
   const detail = {
     id: '12', modified: '2026-10-01 11:22:33.123456', title: 'Первый курс', count: 1,
-    design_width: 600, artwork: 'c2FtcGxl', number_block: { visible: false },
+    design_width: 600, artwork: 'c2FtcGxl', number_block: { visible: true, prefix: '№ ' },
   }
   const app = mount(url => response(url === api + 'registry' ? staff : detail), { tab: 'templates' })
   await app.ready
@@ -294,6 +381,13 @@ test('editing a template keeps its version and background while moving a field o
     currentTarget: { getBoundingClientRect: () => ({ left: 40, top: 20, width: 300, height: 200 }) },
     clientX: 100, clientY: 90,
   })
+  const sample = () => nodes(app.dialog()).find(el => el.props.key === 'number_block' && el.tag === 'span')
+  assert.equal(text(sample()), '№ 0001')
+  await click(button(app.dialog(), 'Номер'))
+  assert.ok(!app.byLabel('Префикс'))
+  const pattern = app.byLabel('Шаблон номера сертификата')
+  pattern.props.onInput(event('МВ-{0000}-{year}'))
+  assert.equal(text(sample()), '№ МВ-0001-2001')
   await submit(app, 'Сохранить')
   assert.equal(app.calls.length, 1)
   const [[method, args]] = app.calls
@@ -303,6 +397,8 @@ test('editing a template keeps its version and background while moving a field o
   assert.equal(data.modified, detail.modified)
   assert.equal(data.name_block.x, 120)
   assert.equal(data.name_block.y, 140)
+  assert.equal(data.number_block.prefix, '№ ')
+  assert.equal(data.number_block.pattern, 'МВ-{0000}-{year}')
   assert.ok(!('artwork' in data || 'count' in data))
   assert.match(app.text(), /Шаблон сохранён/)
 })

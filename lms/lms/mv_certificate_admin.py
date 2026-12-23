@@ -4,7 +4,7 @@ import secrets
 
 if "TEMPLATE" not in globals():
     from lms.lms.mv_certificates import (
-        ACCOUNT, BLOCKS, CUSTOMER_FIELDS, FONTS, ISSUE, SITE, TEMPLATE, _can_manage_registry,
+        ACCOUNT, BLOCKS, CUSTOMER_FIELDS, FONTS, ISSUE, NUMBER_PATTERN, NUMBER_TAG, SITE, TEMPLATE, _can_manage_registry,
         _matches, _private, _registry_name, _require, _valid, base64, datetime,
         frappe, hashlib, io, json, re, render,
     )
@@ -16,6 +16,8 @@ _NAME_FORMATS = (
     "{name} {last_name}", "{last_name} {name}", "{name} {middle_name}", "{name}",
 )
 _DATE_FORMATS = ("%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y", "%Y-%m-%d")
+_ISSUE_SERIES = "MV Certificate:" + ACCOUNT + ":issue"
+_IMPORT_END = 175  # Verified original AVO IDs are exactly 1..175, including hidden numbers.
 
 
 def _manager():
@@ -76,6 +78,11 @@ def _block(key, value, width, height):
         prefix = value.get("prefix", "")
         _line(prefix, 32, "Префикс")
         result["prefix"] = prefix
+        pattern = _line(value.get("pattern", NUMBER_PATTERN), 100, "Шаблон номера", True)
+        _check(sum(tag.startswith("0") for tag in NUMBER_TAG.findall(pattern)) == 1
+               and re.fullmatch(r"[0-9A-Za-zА-Яа-яЁё –—-]*", NUMBER_TAG.sub("", pattern)),
+               "Укажите один тег номера, например {0000}. Для даты доступны {day}, {month}, {year}.")
+        result["pattern"] = pattern
     return result
 
 
@@ -87,6 +94,24 @@ def _locked(kind, key, modified):
         raise frappe.TimestampMismatchError("Запись уже изменена. Обновите страницу и внесите правки заново.")
 
 
+def _next_issue_id():
+    """Reserve one school-wide ID under a row lock until Frappe commits the issue."""
+    frappe.db.sql(
+        "INSERT INTO `tabSeries` (`name`, `current`) VALUES (%s, %s) "
+        "ON DUPLICATE KEY UPDATE `current`=GREATEST(`current`, VALUES(`current`))",
+        (_ISSUE_SERIES, _IMPORT_END),
+    )
+    current = frappe.db.sql(
+        "SELECT `current` FROM `tabSeries` WHERE `name`=%s FOR UPDATE", (_ISSUE_SERIES,)
+    )[0][0]
+    while current < 2_147_483_647:
+        current += 1
+        if not frappe.db.get_value(ISSUE, str(current), "name", for_update=True):
+            frappe.db.sql("UPDATE `tabSeries` SET `current`=%s WHERE `name`=%s", (current, _ISSUE_SERIES))
+            return str(current)
+    raise frappe.ValidationError("Исчерпан диапазон номеров выдачи.")
+
+
 def _write(kind, key, fields):
     # Only explicitly constructed fields reach Frappe. Do not grant generic Desk
     # write permissions that would bypass ownership, image and layout validation.
@@ -95,8 +120,8 @@ def _write(kind, key, fields):
         doc.update(fields)
         doc.save(ignore_permissions=True)
     else:
-        # Independent of the original small numeric AVO IDs. Never recycle a deleted sequence.
-        key = str(secrets.randbelow(9 * 10**14) + 10**14)
+        # A manual print override and a hidden number still belong to the same ledger.
+        key = _next_issue_id() if kind == ISSUE else str(secrets.randbelow(9 * 10**14) + 10**14)
         suffix = "preview?template=" if kind == TEMPLATE else "pdf?issue="
         fields["preview_url"] = _PREVIEW_BASE + suffix + key
         doc = frappe.get_doc({"doctype": kind, **fields})
@@ -158,14 +183,11 @@ def save_template(payload: str):
     encoded = data.get("artwork", existing)
     raw, w, h = _artwork(encoded, bool(existing and encoded == existing))
     blocks = {k: _block(k, data.get(k), width, width * h / w) for k in BLOCKS}
-    if key and blocks["number_block"]["visible"]:
-        blank = frappe.db.get_value(ISSUE, {"certificate_template": key, "certificate_number": ["is", "not set"]},
-                                    "name", for_update=True)
-        _check(not blank, "Сначала добавьте номера к уже выданным сертификатам этого шаблона.")
     fields = dict(title=title, design_width=width, artwork_sha256=hashlib.sha256(raw).hexdigest(),
                   artwork=base64.b64encode(raw).decode("ascii"))
     fields.update({k: json.dumps(b, ensure_ascii=False, separators=(",", ":")) for k, b in blocks.items()})
-    render(fields, dict(last_name="Иванов", first_name="Иван", middle_name="Иванович"), "2001-02-03", "0001")
+    render(fields, dict(last_name="Иванов", first_name="Иван", middle_name="Иванович"),
+           "2001-02-03", None, serial_id="1")
     return _write(TEMPLATE, key, fields)
 
 
@@ -216,7 +238,6 @@ def save_issue(payload: str):
     _check(_valid(template), "Выберите шаблон.")
     layout = frappe.db.get_value(TEMPLATE, template, ["number_block"], as_dict=True, for_update=True)
     _check(layout, "Выбранный шаблон недоступен.")
-    number = _line(data.get("number", ""), 140, "Номер", json.loads(layout.number_block)["visible"])
     stamp = data.get("issued_at")
     try:
         when = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
@@ -225,6 +246,10 @@ def save_issue(payload: str):
         raise frappe.ValidationError("Проверьте дату и время выдачи.") from None
     if key:
         _locked(ISSUE, key, data.get("modified"))
+    # Omission on partial updates preserves the manual value. An explicit empty
+    # field restores the original automatic number without consuming another ID.
+    previous = frappe.db.get_value(ISSUE, key, "certificate_number", for_update=True) if key else ""
+    number = _line(data.get("number", previous) or "", 140, "Номер")
     if key and "member" not in data:
         owner = frappe.db.get_value(ISSUE, key, ["member", "contact", "source_contact_id"],
                                     as_dict=True, for_update=True)
