@@ -224,7 +224,50 @@ class SchoolTests(unittest.TestCase):
             self.enter(MV)
             self.assertNotIn("has_name_override", c.registry()["issues"][0])
             c.pdf("22")
-            self.assertEqual(render.call_args.kwargs, {"serial_id": "22"})
+            self.assertEqual(render.call_args.kwargs, {"serial_id": "22", "output_format": "pdf"})
+
+    def test_student_download_formats_are_private_and_read_only(self):
+        c = self.cert
+        for site in (MV, IOMP):
+            self.enter(site)
+            self.f.session.user = "student"
+            with patch.object(c, "render", return_value=b"generated") as render:
+                for fmt, mime in (("png", "image/png"), ("pdf", "application/pdf")):
+                    c.pdf("22", download="1", format=fmt)
+                    self.assertEqual(self.f.local.response, {
+                        "type": "download", "content_type": mime, "display_content_as": "attachment",
+                        "filecontent": b"generated", "filename": "certificate-22." + fmt,
+                    })
+                    self.assertIn("no-store", self.f.local.response_headers["Cache-Control"])
+                    self.assertEqual(render.call_args.kwargs["output_format"], fmt)
+                    self.assertEqual(render.call_args.kwargs["serial_id"], "22")
+                    self.assertEqual(render.call_args.args[2:], (STAMP, ""))
+                    for field in c.current_config().override_fields:
+                        self.assertEqual(render.call_args.kwargs[field], self.issue[field])
+                c.pdf("22")
+                self.assertEqual(self.f.local.response["display_content_as"], "inline")
+                self.assertEqual(self.f.local.response["content_type"], "application/pdf")
+                self.assertFalse(self.series)
+
+    def test_png_rejects_other_recipients_and_invalid_parameters_before_render(self):
+        c = self.cert
+        for site in (MV, IOMP):
+            self.enter(site)
+            with patch.object(c, "render") as render:
+                for actor in ("Guest", "other"):
+                    self.f.session.user = actor
+                    with self.assertRaises(PermissionError):
+                        c.pdf("22", download="1", format="png")
+                self.f.session.user = "student"
+                for value in ("", "svg", "png\r\nX:1", "../png", ["png"], None):
+                    with self.assertRaises(PermissionError):
+                        c.pdf("22", download="1", format=value)
+                with self.assertRaises(PermissionError):
+                    c.pdf("22", download="2", format="png")
+                self.person["enabled"] = 0
+                with self.assertRaises(PermissionError):
+                    c.pdf("22", download="1", format="png")
+                render.assert_not_called()
 
     def test_issue_detail_is_iomp_management_only(self):
         c = self.cert

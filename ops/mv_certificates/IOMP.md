@@ -1,5 +1,7 @@
 # Сертификаты ИОМП
 
+В [следующем выпуске](PNG.md) добавлен выбор формата PDF или PNG в обеих школах.
+
 Сайт `my-lk.iomp.ru` использует отдельные типы документов `IOMP Certificate Template`
 и `IOMP Certificate Issue`. Раздел для сотрудников и учеников доступен по адресу
 [/lms/certified-participants](https://my-lk.iomp.ru/lms/certified-participants).

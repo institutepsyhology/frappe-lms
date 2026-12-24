@@ -1,4 +1,4 @@
-"""Private on-demand PDFs for MasterVision and IOMP. No File or PDF cache."""
+"""Private on-demand PDF and PNG certificates for MasterVision and IOMP."""
 
 import base64
 import hashlib
@@ -60,6 +60,7 @@ NAME_FIELDS = ("last_name", "first_name", "middle_name")
 TWO_LINE_NAME = r"{last_name}\n{name} {middle_name}"
 CUSTOMER_FIELDS = [*NAME_FIELDS, "custom_avo_account", "custom_avo_contact_id"]
 BLOCKS = ("name_block", "date_block", "number_block")
+CONTENT_TYPES = {"pdf": "application/pdf", "png": "image/png"}
 NUMBER_PATTERN = "{0000}"
 NUMBER_TAG = re.compile(r"\{(0{1,20}|day|month|year)\}")
 # Use the printed programme names on student cards. The Desk retains the
@@ -351,11 +352,13 @@ def _draw(ctx, block, text, scale):
         top += height + gap
 
 
-def render(template, person, issued_at, number, *, serial_id=None, name_override=None, date_override=None):
+def render(template, person, issued_at, number, *, serial_id=None, name_override=None, date_override=None,
+           output_format="pdf"):
     """Only the blank artwork is persisted. The output buffer belongs to this call."""
     import cairocffi as cairo
     from PIL import Image
 
+    _require(output_format in CONTENT_TYPES)
     raw = base64.b64decode(template["artwork"], validate=True)
     if hashlib.sha256(raw).hexdigest() != template["artwork_sha256"]:
         raise ValueError("Повреждён макет")
@@ -366,20 +369,27 @@ def render(template, person, issued_at, number, *, serial_id=None, name_override
         passthrough = img.mode == "RGB"
         pixels = bytearray(img.convert("RGB").tobytes("raw", "BGRX"))
     surface = cairo.ImageSurface.create_for_data(pixels, cairo.FORMAT_RGB24, w, h)
-    # A CMYK JPEG must use the converted RGB buffer, never the original stream.
-    if passthrough:
-        surface.set_mime_data("image/jpeg", raw)
     data = io.BytesIO()
-    # Match the physical page dimensions of the original IOMP blanks.
-    # Keep the existing MV scale for MV and custom uploads.
-    points = (w * 0.75, h * 0.75)
-    if getattr(frappe.local, "site", None) == IOMP_SITE:
-        points = {(1057, 750): (507.36, 360.0), (1000, 1415): (595.2756, 841.8898)}.get((w, h), points)
-    page = cairo.PDFSurface(data, *points)
-    ctx = cairo.Context(page)
-    ctx.scale(points[0] / w, points[1] / h)
-    ctx.set_source_surface(surface, 0, 0)
-    ctx.paint()
+    if output_format == "png":
+        # Write onto the decoded artwork at native resolution. Use unhinted
+        # text metrics as on a PDF surface, including for narrow name boxes.
+        ctx = cairo.Context(surface)
+        options = cairo.FontOptions()
+        options.set_hint_metrics(cairo.HINT_METRICS_OFF)
+        options.set_hint_style(cairo.HINT_STYLE_NONE)
+        ctx.set_font_options(options)
+    else:
+        # A CMYK JPEG must use the converted RGB buffer, never the original stream.
+        if passthrough:
+            surface.set_mime_data("image/jpeg", raw)
+        points = (w * 0.75, h * 0.75)
+        if getattr(frappe.local, "site", None) == IOMP_SITE:
+            points = {(1057, 750): (507.36, 360.0), (1000, 1415): (595.2756, 841.8898)}.get((w, h), points)
+        page = cairo.PDFSurface(data, *points)
+        ctx = cairo.Context(page)
+        ctx.scale(points[0] / w, points[1] / h)
+        ctx.set_source_surface(surface, 0, 0)
+        ctx.paint()
     name, date, serial = [json.loads(template[key]) for key in BLOCKS]
     scale = w / float(template["design_width"])
 
@@ -403,8 +413,11 @@ def render(template, person, issued_at, number, *, serial_id=None, name_override
     if serial["visible"]:
         value = _certificate_number(serial, issued_at, serial_id, number)
         place(serial, serial.get("prefix", "") + value if value else "")
-    ctx.show_page()
-    page.finish()
+    if output_format == "png":
+        surface.write_to_png(data)
+    else:
+        ctx.show_page()
+        page.finish()
     return data.getvalue()
 
 
@@ -413,19 +426,20 @@ def _template(key):
                                [*BLOCKS, "design_width", "artwork", "artwork_sha256"], as_dict=True)
 
 
-def _respond(data, filename, download):
+def _respond(data, filename, download, output_format="pdf"):
     _require(download in ("0", "1"))
     frappe.local.response.update({
-        "type": "download", "content_type": "application/pdf",
+        "type": "download", "content_type": CONTENT_TYPES[output_format],
         "display_content_as": "attachment" if download == "1" else "inline",
-        "filename": filename + ".pdf", "filecontent": data,
+        "filename": filename + "." + output_format, "filecontent": data,
     })
 
 
 @frappe.whitelist(methods=["GET"])
-def pdf(issue: str, download: str = "0"):
+def pdf(issue: str, download: str = "0", format: str = "pdf"):
+    """Keep existing PDF links valid. Both formats use the same authorization and data."""
     school = _private()
-    _require(_valid(issue))
+    _require(_valid(issue) and download in ("0", "1") and isinstance(format, str) and format in CONTENT_TYPES)
     row = frappe.db.get_value(school.issue, issue, [
         "member", "contact", "source_contact_id", "certificate_template", "issued_at", "certificate_number",
         *school.override_fields,
@@ -439,8 +453,9 @@ def pdf(issue: str, download: str = "0"):
         user = frappe.db.get_value(kind, link, CUSTOMER_FIELDS, as_dict=True)
         _require(_recipient_matches(user, row))
     data = render(_template(row.certificate_template), user, row.issued_at, row.certificate_number,
-                  serial_id=issue, **{field: row.get(field) for field in school.override_fields})
-    _respond(data, "certificate-" + issue, download)
+                  serial_id=issue, output_format=format,
+                  **{field: row.get(field) for field in school.override_fields})
+    _respond(data, "certificate-" + issue, download, format)
 
 
 @frappe.whitelist(methods=["GET"])

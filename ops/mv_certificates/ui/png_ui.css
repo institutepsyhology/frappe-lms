@@ -1,0 +1,20 @@
+/* Only issue rows need space for the two download formats. */
+.mv-registry.mvr-issues :is(.mvr-row, .mvr-head) {
+  grid-template-columns: minmax(0, 1fr) 100px var(--mvr-downloads, 305px);
+}
+.mv-registry.mvr-issues.mvr-manage { --mvr-downloads: 345px }
+.mv-registry.mvr-issues .mvr-actions { min-width: 0; flex-wrap: wrap }
+@container mv-registry (max-width: 700px) {
+  .mv-registry.mvr-issues .mvr-head { display: none }
+  .mv-registry.mvr-issues .mvr-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 8px;
+    align-items: start;
+  }
+  .mv-registry.mvr-issues .mvr-description { grid-column: 1 }
+  .mv-registry.mvr-issues .mvr-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+  }
+  .mv-registry.mvr-issues .mvr-actions .mvr-btn { padding-inline: 6px }
+}
