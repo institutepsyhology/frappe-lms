@@ -37,7 +37,7 @@ class CertificateSite(NamedTuple):
 
     @property
     def override_fields(self):
-        return ("name_override", "date_override") if self.site == IOMP_SITE else ()
+        return ("name_override", "date_override")
 
 
 _SCHOOLS = {
@@ -197,6 +197,15 @@ def _recipients(issues, kind, field):
     }
 
 
+def _details():
+    # The HTTP overlay bundles the helpers. In a source checkout they live in a sibling module.
+    if "_usage_lists" in globals():
+        import sys
+        return sys.modules[__name__]
+    from lms.lms import mv_certificate_details
+    return mv_certificate_details
+
+
 @frappe.whitelist(methods=["GET"])
 def registry():
     """Return this school's awards without email, artwork or PDF data."""
@@ -207,18 +216,25 @@ def registry():
         return {"mode": "own" if mine else "native", "issues": mine}
 
     templates = frappe.get_list(
-        school.template, fields=["name", "title", *BLOCKS], order_by="title asc", limit_page_length=0
+        school.template, fields=["name", "title", "usage_refs", *BLOCKS], order_by="title asc", limit_page_length=0
     )
     issues = frappe.get_list(
         school.issue, fields=["name", "member", "contact", "issued_at", "certificate_template",
-                              "source_contact_id", "certificate_number", "modified", *school.override_fields],
-        order_by="issued_at desc, name desc", limit_page_length=0
+                              "source_contact_id", "certificate_number", "creation", "issue_source", "issued_by",
+                              "modified", *school.override_fields],
+        order_by="creation desc", limit_page_length=0
     )
     people = _recipients(issues, "User", "member")
     contacts = _recipients(issues, "Contact", "contact")
     numbering = {t.name: json.loads(t.number_block) for t in templates}
+    dates = {t.name: json.loads(t.date_block) for t in templates}
+    details = _details()
+    usage = details._usage_lists(templates)
+    actors = details._staff_names(issues)
+    contact_access = details._contact_access()
+    issues.sort(key=lambda r: (str(details._created(r, school)), int(r.name)), reverse=True)
     designs = {t.name: {
-        "id": t.name, "title": t.title, "count": 0,
+        "id": t.name, "title": t.title, "count": 0, "usage": usage[t.name],
         "number_pattern": (numbering[t.name].get("pattern", NUMBER_PATTERN)
                            if numbering[t.name]["visible"] else ""),
         "fields": [label for field, label in zip(BLOCKS, ("ФИО", "Дата", "Номер"))
@@ -232,15 +248,21 @@ def registry():
         design["count"] += 1
         person = people.get(row.member) if row.member else contacts.get(row.contact)
         matched = bool(_recipient_matches(person, row))
+        date = dates[design["id"]]
+        source = details._issue_source(row, school)
         result.append({
             "id": row.name, "template": design["id"], "issued_at": str(row.issued_at),
+            "created_at": str(details._created(row, school))[:19], "issue_source": source,
+            "issued_by": actors.get(row.issued_by, "") if source == "manual" else "",
+            "contact_url": details._contact_url(row) if matched and contact_access else "",
+            "printed_date": _printed_date(date, row.issued_at, row.date_override) if date["visible"] else "",
             "title": _learner_title(design["id"], design["title"]),
             "number": _certificate_number(numbering[design["id"]], row.issued_at, row.name, row.certificate_number),
             "number_override": row.certificate_number or "",
             "modified": str(row.modified),
             "recipient": _registry_name(person) if matched else "",
             "contact_id": row.source_contact_id, "available": matched,
-            # Imported print overrides are private. The list only needs presence flags.
+            # Keep a manually entered name private to the individual issue editor.
             **{"has_" + field: bool((row.get(field) or "").strip()) for field in school.override_fields},
         })
     return {"mode": "staff", "templates": list(designs.values()), "issues": result,
@@ -295,7 +317,7 @@ def _text(person, pattern):
 
 def _printed_name(block, person, override):
     if override and override.strip():
-        return "\n".join(line.strip() for line in override.split("\\n") if line.strip())
+        return "\n".join(line.strip() for line in override.replace("\\n", "\n").splitlines() if line.strip())
     if block.get("decline") is True:
         # The production overlay bundles the inflector. A source checkout
         # can load it separately. Only pass the three name fields.
@@ -312,6 +334,8 @@ def _printed_name(block, person, override):
 
 def _printed_date(block, issued_at, override):
     if override and override.strip():
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", override.strip()):
+            return datetime.strptime(override.strip(), "%Y-%m-%d").strftime(block["format"])
         return override.strip()
     return datetime.fromisoformat(str(issued_at)).strftime(block["format"])
 
@@ -334,7 +358,7 @@ def _draw(ctx, block, text, scale):
     # Fit each line independently. A long surname must not shrink a short
     # given name. Centre the combined ink bounds, including the space between.
     lines = []
-    gap = size * (0.55 if "\n" in text else 0.28)
+    gap = size * (0.22 if block.get("height_limit") else 0.55 if "\n" in text else 0.28)
     for line in text.split("\n"):
         ctx.set_font_size(size)
         x, y, width, height, _, _ = ctx.text_extents(line)
@@ -344,6 +368,12 @@ def _draw(ctx, block, text, scale):
             x, y, width, height, _, _ = ctx.text_extents(line)
         lines.append((line, size * factor, x, y, width, height))
     total = sum(line[-1] for line in lines) + gap * (len(lines) - 1)
+    if block.get("height_limit") and total > block["height_limit"]:
+        shrink = block["height_limit"] / total
+        lines = [(line, fs * shrink, x * shrink, y * shrink, width * shrink, height * shrink)
+                 for line, fs, x, y, width, height in lines]
+        total *= shrink
+        gap *= shrink
     top = block["y"] * scale - total / 2
     for line, font_size, x, y, width, height in lines:
         ctx.set_font_size(font_size)
@@ -407,12 +437,15 @@ def render(template, person, issued_at, number, *, serial_id=None, name_override
             _draw(ctx, block, text, scale)
 
     if name["visible"]:
-        place(name, _printed_name(name, person, name_override))
+        text = _printed_name(name, person, name_override)
+        if name_override and "\n" in text and getattr(frappe.local, "site", None) == SITE:
+            name = _details()._multiline_box(name, template["artwork_sha256"], scale)
+        place(name, text)
     if date["visible"]:
         place(date, _printed_date(date, issued_at, date_override))
     if serial["visible"]:
         value = _certificate_number(serial, issued_at, serial_id, number)
-        place(serial, serial.get("prefix", "") + value if value else "")
+        place(serial, value if number else (serial.get("prefix", "") + value if value else ""))
     if output_format == "png":
         surface.write_to_png(data)
     else:

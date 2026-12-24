@@ -119,8 +119,8 @@ def verify_access(school):
     check(cert._user() == profile, "Profile changed")
     frappe.set_user("Administrator")
     check(personal == download(owner.name, fmt="png"), "Different admin rendering")
-    if school.override_fields:
-        manual = next(r for r in rows if r.name_override)
+    manual = next((r for r in rows if r.get("name_override")), None)
+    if manual:
         download(manual.name, fmt="png")
     check(before == snapshot(school, owner.name), "Changed issue, sequence or file count")
     print(school.account, "access, headers, profile, date, serial and attachments OK", flush=True)

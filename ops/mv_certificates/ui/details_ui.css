@@ -1,0 +1,81 @@
+.mv-registry .mvd-link {
+  color: var(--mvr-accent);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+.mv-registry .mvd-link:hover { text-decoration-thickness: 2px }
+.mv-registry .mvd-link:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.mv-registry .mvr-description small { line-height: 1.4; color: var(--mvr-muted); font-size: 12px }
+.mv-registry .mvr-description .mvd-manual { color: var(--mvr-accent) }
+.mv-registry .mvd-created { font-variant-numeric: tabular-nums; white-space: nowrap }
+.mv-registry .mvr-row .mvd-created { text-align: center }
+.mv-registry .mvr-row .mvd-created small { display: block; color: var(--mvr-muted); font-size: 12px }
+.mv-registry .mvd-usage { display: grid; gap: 3px; font-size: 13px; line-height: 1.55 }
+.mv-registry .mvd-usage summary { cursor: pointer; color: var(--mvr-accent) }
+.mva-dialog .mvd-print, .mva-dialog .mvd-mapping {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--mva-border);
+  font-size: 14px;
+}
+.mva-dialog .mvd-stamp {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  font-size: 13px;
+  gap: 5px;
+  overflow-wrap: anywhere;
+}
+.mva-dialog .mvd-stamp .mvd-created small { display: inline; margin-left: 4px }
+.mva-dialog .mvd-print .mva-grid > div { min-width: 0; overflow-wrap: anywhere }
+.mva-dialog .mvd-print .mva-grid small { margin-top: 5px }
+.mva-dialog .mvd-print textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 58px;
+  max-height: 9em;
+  padding: 7px 10px;
+  line-height: 20px;
+  font-size: 14px;
+  border-radius: 7px;
+  background-color: var(--mva-input);
+  color: inherit;
+  border: 1px solid var(--mva-border);
+}
+.mva-dialog .mvd-print textarea:focus { outline: 2px solid var(--mva-link); outline-offset: 1px }
+.mva-dialog .mvd-print code { color: var(--mva-link); overflow-wrap: anywhere }
+.mva-dialog .mvd-name-preview {
+  text-align: center;
+  overflow-wrap: anywhere;
+  background-color: var(--mva-lite);
+  max-height: 8em;
+  overflow: auto;
+  line-height: 1.5;
+  font-weight: 500;
+  padding: 6px 12px;
+  border-radius: 7px;
+}
+.mva-dialog .mvd-selected { max-height: 180px; overflow: auto; padding: 4px }
+.mva-dialog .mvd-selected > div, .mva-dialog .mvd-mapping .mva-results button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  padding: 7px 8px;
+  overflow-wrap: anywhere;
+}
+.mva-dialog .mvd-selected > div + div { border-top: 1px solid var(--mva-border) }
+.mva-dialog .mvd-selected .mvd-link { color: var(--mva-link) }
+.mva-dialog .mvd-mapping .mva-results button:disabled { opacity: .65; cursor: default }
+@media (max-width: 460px) {
+  .mva-dialog .mvd-print .mva-grid { grid-template-columns: minmax(0, 1fr) }
+}

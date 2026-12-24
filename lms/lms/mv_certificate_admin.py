@@ -6,7 +6,7 @@ if "current_config" not in globals():
     from lms.lms.mv_certificates import (
         ACCOUNT, BLOCKS, CUSTOMER_FIELDS, FONTS, IOMP_SITE, ISSUE, NUMBER_PATTERN, NUMBER_TAG, SITE, TEMPLATE,
         TWO_LINE_NAME, _IMPORT_END, _ISSUE_SERIES, _can_manage_registry,
-        _matches, _private, _registry_name, _require, _valid, base64, current_config, datetime,
+        _details, _matches, _private, _registry_name, _require, _valid, base64, current_config, datetime,
         frappe, hashlib, io, json, re, render,
     )
 
@@ -145,11 +145,13 @@ def _write(kind, key, fields):
 def template_detail(template: str):
     school = _manager()
     _check(_valid(template), "Выберите шаблон.")
-    item = frappe.db.get_value(school.template, template, ["title", "modified", "design_width", "artwork", *BLOCKS],
+    item = frappe.db.get_value(school.template, template,
+                               ["name", "title", "modified", "design_width", "artwork", "usage_refs", *BLOCKS],
                                as_dict=True)
     _check(item, "Шаблон недоступен.")
     return {"id": template, "modified": str(item.modified), "title": item.title,
             "design_width": item.design_width, "artwork": item.artwork,
+            "usage": _details()._usage_lists([item])[template],
             "count": frappe.db.count(school.issue, {"certificate_template": template}),
             **{k: json.loads(item[k]) for k in BLOCKS}}
 
@@ -197,6 +199,8 @@ def save_template(payload: str):
     fields = dict(title=title, design_width=width, artwork_sha256=hashlib.sha256(raw).hexdigest(),
                   artwork=base64.b64encode(raw).decode("ascii"))
     fields.update({k: json.dumps(b, ensure_ascii=False, separators=(",", ":")) for k, b in blocks.items()})
+    if "usage" in data:
+        fields["usage_refs"] = _details()._encode_usage(data["usage"])
     render(fields, dict(last_name="Иванов", first_name="Иван", middle_name="Иванович"),
            "2001-02-03", None, serial_id="1")
     return _write(school.template, key, fields)
@@ -243,9 +247,8 @@ def _student(member):
 
 @frappe.whitelist(methods=["GET"])
 def issue_detail(issue: str):
-    """Private print overrides for a single IOMP issue editor, never for the directory."""
+    """Print overrides for the current school's authenticated issue editor."""
     school = _manager()
-    _require(school.site == IOMP_SITE)
     _check(_valid(issue), "Выберите выдачу.")
     row = frappe.db.get_value(school.issue, issue, ["modified", *school.override_fields], as_dict=True)
     _check(row, "Выдача недоступна.")
@@ -261,17 +264,12 @@ def save_issue(payload: str):
     _check(_valid(template), "Выберите шаблон.")
     layout = frappe.db.get_value(school.template, template, ["number_block"], as_dict=True, for_update=True)
     _check(layout, "Выбранный шаблон недоступен.")
-    stamp = data.get("issued_at")
-    try:
-        when = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S")
-        _check(when.year >= 1000 and str(when) == stamp, "Проверьте дату и время выдачи.")
-    except (TypeError, ValueError):
-        raise frappe.ValidationError("Проверьте дату и время выдачи.") from None
     owner_fields = ("member", "contact", "source_contact_id")
     previous = {}
     if key:
         _locked(school.issue, key, data.get("modified"))
-        previous = frappe.db.get_value(school.issue, key, [*owner_fields, "certificate_number"],
+        previous = frappe.db.get_value(school.issue, key, [*owner_fields, "certificate_number", "name_override",
+                                                            "date_override", "issued_at"],
                                        as_dict=True, for_update=True)
     # Omission on partial updates preserves the manual value. An explicit empty
     # field restores the original automatic number without consuming another ID.
@@ -281,17 +279,19 @@ def save_issue(payload: str):
     else:
         owner = _student(data.get("member"))
     changed = key and any((owner[k] or "") != (previous[k] or "") for k in owner_fields)
-    overrides = {}
-    for field in school.override_fields:
-        if field == "name_override" and changed:
-            # Never carry the former holder's printed name across an ownership
-            # change. Even a stale form posting the old override must not copy it.
-            overrides[field] = ""
-        elif field in data:
-            label = "ФИО на бланке" if field == "name_override" else "Дата на бланке"
-            overrides[field] = _line(data[field], 140, label)
-    return _write(school.issue, key, {**owner, **overrides, "certificate_template": template,
-                                     "issued_at": stamp, "certificate_number": number})
+    fields = {**owner, "certificate_template": template, "certificate_number": number}
+    if not key:
+        # The client cannot backdate an issue or attribute it to a different employee.
+        fields.update(issued_at=frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M:%S"),
+                      issue_source="manual", issued_by=frappe.session.user)
+    if "name_override" in data or changed:
+        name = _details()._manual_name(data.get("name_override", ""))
+        if changed and name == _details()._manual_name(previous.get("name_override") or ""):
+            name = ""
+        fields["name_override"] = name
+    if "date_override" in data:
+        fields["date_override"] = _details()._manual_date(data["date_override"])
+    return _write(school.issue, key, fields)
 
 
 @frappe.whitelist(methods=["POST"])

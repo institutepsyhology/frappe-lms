@@ -14,6 +14,7 @@ BACKEND = Path(__file__).resolve().parents[2] / "lms" / "lms"
 BASE = (BACKEND / "mv_certificates.py").read_text("utf-8")
 ADMIN = (BACKEND / "mv_certificate_admin.py").read_text("utf-8")
 INFLECTION = (BACKEND / "iomp_inflect.py").read_text("utf-8")
+DETAILS = (BACKEND / "mv_certificate_details.py").read_text("utf-8")
 MV = "my-lk.mastervision.su"
 IOMP = "my-lk.iomp.ru"
 STAMP = "2020-02-29 23:59:59"
@@ -58,7 +59,8 @@ def learner(account, name="student", contact="135"):
 class SchoolTests(unittest.TestCase):
     def setUp(self):
         names = ("frappe", "lms", "lms.lms", "lms.lms.personal_learning", "lms.lms.staff_policy",
-                 "lms.lms.mv_certificates", "lms.lms.mv_certificate_admin", "combined_certificates")
+                 "lms.lms.mv_certificates", "lms.lms.mv_certificate_admin", "combined_certificates",
+                 "lms.lms.mv_certificate_details", "lms.lms.staff_authority")
         modules = {name: ModuleType(name) for name in names}
         scope = patch.dict(sys.modules, modules)
         scope.start()
@@ -74,6 +76,7 @@ class SchoolTests(unittest.TestCase):
         f.has_permission = Mock(return_value=True)
         modules["lms.lms.personal_learning"].is_personal_learning = lambda: False
         modules["lms.lms.staff_policy"].assigned_position = lambda: None
+        modules["lms.lms.staff_authority"].has_capability = lambda section, action: True
         f.db = SimpleNamespace(get_value=self.get_value, sql=self.sql, count=self.count)
         f.get_list = f.get_all = self.rows
         f.get_doc = self.new_document
@@ -81,8 +84,9 @@ class SchoolTests(unittest.TestCase):
         self.series = {}
         self.base, self.admin = modules["lms.lms.mv_certificates"], modules["lms.lms.mv_certificate_admin"]
         self.cert = modules["combined_certificates"]
-        # Test both source imports and the single HTTP overlay produced by build_iomp.py.
-        for mod, src in ((self.base, BASE), (self.admin, ADMIN), (self.cert, "\n\n".join((BASE, ADMIN, INFLECTION)))):
+        # Test both source imports and the single HTTP overlay.
+        for mod, src in ((self.base, BASE), (self.admin, ADMIN), (modules["lms.lms.mv_certificate_details"], DETAILS),
+                         (self.cert, "\n\n".join((BASE, ADMIN, INFLECTION, DETAILS)))):
             exec(compile(src, mod.__name__, "exec"), mod.__dict__)
             if hasattr(mod, "_ORIGINAL_TITLES"):
                 mod._ORIGINAL_TITLES["12"] = hashlib.sha256(b"Same title").hexdigest()[:16]
@@ -96,9 +100,11 @@ class SchoolTests(unittest.TestCase):
         self.template_type, self.issue_type = prefix + " Certificate Template", prefix + " Certificate Issue"
         self.person = learner(self.account)
         self.template = Row(name="12", title="Same title", modified="v1", design_width=600, artwork=prefix,
-                            name_block='{"visible":true}', date_block='{"visible":true}',
+                            name_block='{"visible":true}', date_block='{"visible":true,"format":"%d.%m.%Y"}',
                             number_block='{"visible":true,"pattern":"{0000}"}')
         self.issue = Row(name="22", certificate_template="12", member="student", contact=None,
+                         name_override="", date_override="", creation="2026-01-01 00:00:00",
+                         issue_source=None, issued_by=None,
                          source_contact_id="135", issued_at=STAMP, certificate_number="", modified="v1")
         if site == IOMP:
             self.issue.update(name_override="Индивидуальная надпись", date_override="12.03.2021")
@@ -218,13 +224,17 @@ class SchoolTests(unittest.TestCase):
         self.assertEqual(own["issued_at"], STAMP)
         with patch.object(c, "render", return_value=b"pdf") as render:
             c.pdf("22")
+            self.assertEqual(staff["printed_date"], self.issue.date_override)
+            self.assertNotIn(self.issue.name_override, json.dumps(staff, ensure_ascii=False))
             for key in ("name_override", "date_override"):
-                self.assertNotIn(self.issue[key], json.dumps([staff, own], ensure_ascii=False))
+                self.assertNotIn(self.issue[key], json.dumps(own, ensure_ascii=False))
+                self.assertNotIn(key, staff)
                 self.assertEqual(render.call_args.kwargs[key], self.issue[key])
             self.enter(MV)
-            self.assertNotIn("has_name_override", c.registry()["issues"][0])
+            self.assertFalse(c.registry()["issues"][0]["has_name_override"])
             c.pdf("22")
-            self.assertEqual(render.call_args.kwargs, {"serial_id": "22", "output_format": "pdf"})
+            self.assertEqual(render.call_args.kwargs, {"serial_id": "22", "output_format": "pdf",
+                                                       "name_override": "", "date_override": ""})
 
     def test_student_download_formats_are_private_and_read_only(self):
         c = self.cert
@@ -269,7 +279,7 @@ class SchoolTests(unittest.TestCase):
                     c.pdf("22", download="1", format="png")
                 render.assert_not_called()
 
-    def test_issue_detail_is_iomp_management_only(self):
+    def test_issue_detail_is_management_only_at_both_schools(self):
         c = self.cert
         self.enter(IOMP)
         self.assertEqual(c.issue_detail("22"), dict(id="22", modified="v1",
@@ -287,6 +297,8 @@ class SchoolTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             c.issue_detail("22")
         self.enter(MV)
+        self.assertEqual(c.issue_detail("22"), dict(id="22", modified="v1", name_override="", date_override=""))
+        self.f.session.user = "student"
         with self.assertRaises(PermissionError):
             c.issue_detail("22")
 
@@ -385,6 +397,104 @@ class SchoolTests(unittest.TestCase):
         self.enter(MV)
         with self.assertRaises(ValueError):
             c._block("name_block", dict(block, pattern=c.TWO_LINE_NAME), 600, 400)
+
+    def test_backdated_manual_creation_and_actor_are_server_owned(self):
+        c = self.cert
+        self.f.utils.now_datetime = lambda: datetime(2026, 2, 19, 12, 30, 10)
+        for site in (MV, IOMP):
+            self.enter(site)
+            data = dict(template="12", member="student", issued_at=STAMP, issued_by="other",
+                        issue_source="auto", date_override="19.02.2025", name_override="Имя Фамилия\nName Family",
+                        number="Special-15")
+            c.save_issue(json.dumps(data))
+            self.assertEqual(self.inserted["issued_at"], "2026-02-19 12:30:10")
+            self.assertEqual(self.inserted["issued_by"], "Administrator")
+            self.assertEqual(self.inserted["issue_source"], "manual")
+            self.assertEqual(self.inserted["date_override"], "19.02.2025")
+            self.assertEqual(self.inserted["certificate_number"], "Special-15")
+            self.assertEqual(self.inserted["name_override"], r"Имя Фамилия\nName Family")
+            with patch.object(c, "_write", side_effect=lambda kind, key, fields: fields):
+                updated = c.save_issue(json.dumps(dict(data, id="22", modified="v1", date_override="")))
+            self.assertFalse({"issued_at", "issue_source", "issued_by", "creation"}.intersection(updated))
+            self.assertEqual(updated["date_override"], "")
+
+    def test_creation_order_and_contact_access(self):
+        c = self.cert
+        for site in (MV, IOMP):
+            self.enter(site)
+            new = Row(self.issue, name="7001", creation="2026-01-03 01:02:03", issue_source="manual",
+                      issued_by="employee", date_override="10.02.2019")
+            auto = Row(self.issue, name="7002", creation="2026-01-02 01:02:03", issue_source="auto")
+            with patch.object(self.f, "get_list", side_effect=lambda kind, **kw:
+                              [self.template] if kind == self.template_type else [auto, self.issue, new]), \
+                 patch.object(c, "_staff_names", return_value={"employee": "Сотрудник"}):
+                rows = c.registry()["issues"]
+                self.assertEqual([r["issue_source"] for r in rows], ["manual", "auto", "import"])
+                self.assertEqual(rows[0]["created_at"], new.creation)
+                self.assertEqual(rows[0]["printed_date"], "10.02.2019")
+                self.assertEqual(rows[0]["issued_by"], "Сотрудник")
+                self.assertEqual(rows[1]["issued_by"], "")
+                self.assertEqual(rows[2]["created_at"], STAMP)
+                self.assertEqual(rows[2]["contact_url"], "/lms/settings/contacts/135")
+                with patch.object(c, "_contact_access", return_value=False):
+                    self.assertFalse(any(r["contact_url"] for r in c.registry()["issues"]))
+            self.assertTrue(c._contact_url(Row(self.issue, source_contact_id="")).endswith("open_contact?issue=22"))
+            self.assertFalse(c._contact_url(Row(self.issue, source_contact_id="1/../2")))
+
+    def test_multiline_date_and_override_validation(self):
+        self.enter(MV)
+        c = self.cert
+        for text in ("Иванов\nIvanov", "Иванов\r\nIvanov", r"Иванов\nIvanov"):
+            self.assertEqual(c._manual_name(text), r"Иванов\nIvanov")
+            self.assertEqual(c._printed_name({"decline": True}, {}, c._manual_name(text)), "Иванов\nIvanov")
+        for bad in ("a\nb\nc\nd\ne", "x" * 141, r"\n", "a<b", None):
+            with self.assertRaises(ValueError):
+                c._manual_name(bad)
+        for bad in ("01.02.2025 09:30", "2025-02-29", "31.04.2024", "2025-12-29T10:09:00"):
+            with self.assertRaises(ValueError):
+                c._manual_date(bad)
+        self.assertEqual(c._printed_date({"format": "%d.%m.%Y"}, STAMP, "2024-02-29"), "29.02.2024")
+
+    def test_mv_bilingual_names_fit_the_measured_blank_area(self):
+        self.enter(MV)
+        c = self.cert
+        cairo = SimpleNamespace(FONT_SLANT_NORMAL=0, FONT_WEIGHT_BOLD=1, FONT_WEIGHT_NORMAL=0)
+        with patch.dict(sys.modules, cairocffi=cairo):
+            for digest, (y, top, bottom) in c._MV_NAME_BANDS.items():
+                block = dict(visible=True, x=320, y=y/1.5, align="center", font="timesbd",
+                             max_width=440, size=20, color="000000")
+                fitted = c._multiline_box(block, digest, 1.5)
+                ctx = TextContext()
+                c._draw(ctx, fitted, "Фамилия Имя\nFamily Name", 1.5)
+                first, second = ctx.drawn
+                self.assertGreater(first.top, top + 4)
+                self.assertLess(first.bottom, second.top)
+                self.assertLess(second.bottom, bottom - 4)
+                self.assertAlmostEqual(first.center, 480)
+                self.assertAlmostEqual(second.center, 480)
+                moved = dict(block, y=100)
+                self.assertIs(c._multiline_box(moved, digest, 1.5), moved)
+
+    def test_usage_validation_and_permission(self):
+        self.enter(IOMP)
+        c = self.cert
+        refs = [dict(kind="course", id="c"), dict(kind="lesson", id="l")]
+        course = Row(name="c", title="Курс", custom_lms_id="120", custom_avo_account="iomp", custom_avo_id="120")
+        lesson = Row(name="l", title="Урок", course="c", custom_lms_id="13", custom_avo_id="13", custom_avo_account="iomp")
+        self.table.update({"LMS Course": course, "Course Lesson": lesson})
+        self.template.update(usage_refs=c._encode_usage(refs))
+        menu = c.template_detail("12")["usage"]
+        self.assertEqual(menu[1]["url"], "/lms/courses/avo/120/lessons/13")
+        self.assertEqual(menu[1]["course_title"], "Курс")
+        course["custom_avo_account"] = "mastervision"
+        for invalid in (refs, refs * 2, [{"kind": "User", "id": "admin"}], None):
+            with self.assertRaises(ValueError):
+                c._encode_usage(invalid)
+        self.f.session.user = "student"
+        with self.assertRaises(PermissionError):
+            c.search_usage("Курс")
+        with self.assertRaises(PermissionError):
+            c.open_contact("22")
 
 
 if __name__ == "__main__":

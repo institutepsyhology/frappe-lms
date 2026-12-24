@@ -25,7 +25,7 @@ def expected_fields(template, row, person):
         yield "date", cert._printed_date(date, row.issued_at, row.get("date_override"))
     if number["visible"]:
         value = cert._certificate_number(number, row.issued_at, row.name, row.certificate_number)
-        yield "number", number.get("prefix", "") + value if value else ""
+        yield "number", value if row.certificate_number else (number.get("prefix", "") + value if value else "")
 
 
 def check_issue(template, row, person, overrides):
