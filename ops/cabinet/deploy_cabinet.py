@@ -17,6 +17,9 @@ import deploy as d
 
 
 CERT = d.OVERLAYS / "mv-certificates-7513115ac100d4013859"
+PREVIOUS_ID = "fe17c135889fdd416d24"
+PREVIOUS = d.OVERLAYS / ("cabinet-" + PREVIOUS_ID)
+PREVIOUS_JS = ("cabinet-index-5721834715572172.js", "cabinet-progress-388dcee140cd5000.js")
 OLD = {
     b.HTML: CERT / b.HTML,
     "api.py": d.OVERLAYS / "certificate-group-scope/api.py",
@@ -30,8 +33,14 @@ require = d.require
 
 
 def mounts(patch):
-    sources = {key: patch / key for key in TARGETS} if patch else OLD
-    return {TARGETS[key]: source for key, source in sources.items()}
+    return {target: (patch or PREVIOUS) / key for key, target in TARGETS.items()}
+
+
+def previous_files():
+    files = {key: d.read(PREVIOUS / key) for key in TARGETS}
+    files.update({name: d.read(d.ASSETS / name) for name in PREVIOUS_JS})
+    require(b.release_id(files) == PREVIOUS_ID, "Previous installation changed")
+    return files
 
 
 def change(config, patch, undo):
@@ -41,14 +50,9 @@ def change(config, patch, undo):
     for target, source in before.items():
         line = f"    - {source}:{target}:ro\n".encode()
         require(body.count(line) == 1, "Unexpected backend mount " + target)
-        replacement = f"    - {after[target]}:{target}:ro\n".encode() if target in after else b""
+        replacement = f"    - {after[target]}:{target}:ro\n".encode()
         body = body.replace(line, replacement)
-    if not undo:
-        target = TARGETS[b.POLICY]
-        require(target.encode() not in body, "Unexpected policy mount")
-        anchor = b"    volumes:\n"
-        require(body.count(anchor) == 1, "Unexpected volumes")
-        body = body.replace(anchor, anchor + f"    - {after[target]}:{target}:ro\n".encode())
+        require(body.count(f":{target}:ro\n".encode()) == 1, "Duplicate mount " + target)
     return head + b"\n  backend:\n" + body + rest
 
 
@@ -82,8 +86,6 @@ def runtime(patch, files):
         require(m and m["Type"] == "bind" and m["Source"] == str(source) and not m["RW"], "Mount mismatch " + path)
         if path in TARGETS.values():
             require(d.run("docker", "exec", cid, "cat", path) == files[source.name], "Live source mismatch")
-    if not patch:
-        d.run("docker", "exec", cid, "test", "!", "-e", TARGETS[b.POLICY])
     return cid
 
 
@@ -96,20 +98,28 @@ def verify_bench(cid, candidate=None):
 def sites(files, active):
     maps = MAP.findall(files[b.HTML])
     tags = ENTRY.findall(files[b.HTML])
-    require(len(maps) == 3 and len(tags) == (2 if active else 1), "Unexpected HTML template")
-    for pos, host in enumerate((*b.SITES, d.SITES[1])):
+    require(len(maps) == 3 and len(tags) == (1 if active else 2), "Unexpected HTML template")
+    for pos, host in enumerate(b.SITES):
         require(json.loads(d.fetch(host, "/api/method/ping"))["message"] == "pong", "Unhealthy site")
-        page = d.fetch(host, "/lms/statistics" if pos < 2 else "/lms/courses")
-        tag = tags[0 if pos < 2 else -1]
+        page = d.fetch(host, "/lms/courses")
+        tag = tags[0 if active or pos < 2 else -1]
         require(ENTRY.findall(page) == [tag] and list(map(json.loads, MAP.findall(page))) == [json.loads(maps[pos])],
                 "Wrong site scripts for " + host)
         require(json.loads(maps[pos])["imports"][d.PREFIX + "index-CJqLr70B.js"] == tag.decode(), "Duplicate Vue")
-        if pos == 2 or not active:
+        if not active and pos == 2:
             require(tag.decode() == d.PREFIX + b.ENTRY, "Changed baseline entry")
             continue
         for key, data in files.items():
             if key.endswith(".js"):
                 require(d.fetch(host, d.PREFIX + key) == data, "Public asset changed")
+        if active:
+            menu = json.loads(d.fetch(host, "/api/method/lms.lms.api.get_sidebar_settings"))["message"]
+            require(menu == [] or all(menu[key] == 0 for key in ("batches", "statistics", "jobs")),
+                    "Guest menu exposure on " + host)
+            for method, expected in (("utils.get_batches", []), ("utils.get_batch_count", 0),
+                                     ("api.get_job_opportunities", []), ("api.get_job_opportunities_count", 0)):
+                require(json.loads(d.fetch(host, "/api/method/lms.lms." + method)).get("message") == expected,
+                        "Unexpected guest data for " + method)
         for method in ("api.get_chart_details", "utils.get_chart_data?chart_name=New%20Signups",
                        "utils.get_course_completion_data", "cabinet_statistics.overview"):
             code = d.run("curl", "-sS", "--max-time", "12", "--resolve", host + ":443:127.0.0.1",
@@ -143,7 +153,8 @@ def deploy(action, release):
     active = str(patch / b.HTML).encode() in live
     target = change(live, patch, active)
     require(change(target, patch, not active) == live, "Mount change not reversible")
-    current, other = ((patch, files), (None, base)) if active else ((None, base), (patch, files))
+    prior = previous_files()
+    current, other = ((patch, files), (None, prior)) if active else ((None, prior), (patch, files))
     require(normalized(live, current[0]) == normalized(target, other[0]), "Unrelated configuration change")
     cid = runtime(*current)
     if action != "rollback" or not active:

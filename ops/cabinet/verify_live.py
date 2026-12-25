@@ -8,9 +8,16 @@ from werkzeug.wrappers import Request
 
 from lms.lms import api, cabinet_statistics, utils
 from lms.lms.access_presentation import course_notice
+from lms.lms.staff_policy import assigned_position
 
 
-SCHOOLS = {"my-lk.mastervision.su": "mastervision", "my-lk.iomp.ru": "iomp"}
+SCHOOLS = {
+    "my-lk.mastervision.su": "mastervision",
+    "my-lk.iomp.ru": "iomp",
+    "my-lk.mv-centr.ru": "mv-centr",
+}
+PERSONAL = {"mastervision", "iomp"}
+STAFF = {"System Manager", "Moderator", "Batch Evaluator", "Course Creator"}
 
 
 def check(ok, problem):
@@ -41,15 +48,50 @@ def call(method, *, personal=False, denied=False, **params):
         result = None
     else:
         check(not denied, "Unexpected access to " + command)
-    if method is not api.get_sidebar_settings:
+    if method in (api.get_chart_details, utils.get_course_completion_data,
+                  utils.get_chart_data, cabinet_statistics.overview):
         cache = frappe.local.response_headers.get("Cache-Control", "").lower()
         check("private" in cache and "no-store" in cache, "Cache policy on " + command)
     return result
 
 
-def navigation(personal=False):
+def navigation(account, *, personal=False):
+    guest = frappe.session.user == "Guest"
+    admin = frappe.session.user == "Administrator" and not personal
+    stats = admin or (not guest and account in PERSONAL)
     settings = call(api.get_sidebar_settings, personal=personal)
-    check(settings.get("jobs") == 0 and settings.get("statistics") == 1, "Sidebar visibility")
+    if not (guest and settings == []):
+        expected = {"jobs": 0, "statistics": int(stats), "batches": int(admin)}
+        check(all(settings.get(k) == v for k, v in expected.items()), "Sidebar visibility")
+    if not guest:
+        sections = call(api.get_user_info, personal=personal).get("cabinet_sections")
+        expected = {"batches": admin, "statistics": stats, "personal_statistics": account in PERSONAL}
+        check(isinstance(sections, dict) and all(sections.get(k) is v for k, v in expected.items()),
+              "User section permissions")
+    check(call(api.get_job_opportunities, personal=personal) == [], "Job list")
+    check(call(api.get_job_opportunities_count, personal=personal) == 0, "Job count")
+
+
+def batches(batch, *, personal=False):
+    if frappe.session.user == "Administrator" and not personal:
+        check(call(utils.get_batch_count) == frappe.db.count("LMS Batch"), "Administrator batch count")
+        rows = call(utils.get_batches, limit_page_length=1)
+        check(isinstance(rows, list) and bool(rows) == bool(batch), "Administrator batch list")
+        return
+    probe = batch or "cabinet-no-batches"
+    opts = {"personal": personal}
+    check(call(utils.get_batches, **opts) == [], "Batch list visible")
+    check(call(utils.get_batch_count, **opts) == 0, "Batch count visible")
+    check(call(utils.get_batch_details, batch=probe, **opts) == {}, "Batch details visible")
+    check(call(utils.get_batch_courses, batch=probe, **opts) == [], "Batch courses visible")
+    check(call(api.get_my_batches, **opts) == [], "Student home batches visible")
+    check(call(api.get_created_batches, **opts) == [], "Staff home batches visible")
+
+
+def enrollment_counts():
+    return frappe.db.sql("""
+        SELECT COUNT(*), COUNT(NULLIF(enrollment_from_batch, '')) FROM `tabLMS Enrollment`
+    """)[0]
 
 
 def charts(*, denied, personal=False):
@@ -66,6 +108,9 @@ def charts(*, denied, personal=False):
 
 
 def verify_personal(account, *, personal=False):
+    if account not in PERSONAL:
+        call(cabinet_statistics.overview, personal=personal, denied=True)
+        return False, False
     data = call(cabinet_statistics.overview, personal=personal)
     check(set(data) == {"mode", "courses"} and data["mode"] == "personal", "Personal fields")
     # Join independently of overview, starting with the signed-in member only.
@@ -111,7 +156,7 @@ def verify_personal(account, *, personal=False):
     return bool(seen), have_progress
 
 
-def students(account):
+def students(account, batch):
     candidates = frappe.db.sql("""
         SELECT e.member, MAX(CASE WHEN e.progress > 0 AND e.progress <= 100 THEN 1 ELSE 0 END) AS advancing
         FROM `tabLMS Enrollment` e JOIN `tabUser` u ON u.name = e.member
@@ -121,19 +166,20 @@ def students(account):
     visible = progress = False
     tested = 0
     for member, advancing in candidates:
-        if "System Manager" in frappe.get_roles(member):
+        if STAFF.intersection(frappe.get_roles(member)) or assigned_position(member) is not None:
             continue
         frappe.set_user(member)
         found, started = verify_personal(account)
         if not tested or found:
-            navigation()
+            navigation(account)
+            batches(batch)
             charts(denied=True)
         tested += 1
         visible |= found
         progress |= started
-        if visible and (progress or not advancing):
+        if account not in PERSONAL or (visible and (progress or not advancing)):
             break
-    check(tested and visible, "Need an enrolled Website User with a visible course")
+    check(tested and (visible or account not in PERSONAL), "Need an enrolled student")
     return progress
 
 
@@ -148,19 +194,29 @@ def run():
                     patch.object(frappe, "enqueue", side_effect=AssertionError("No jobs")), \
                     patch.object(frappe, "sendmail", side_effect=AssertionError("No mail")):
                 frappe.set_user("Administrator")
+                before = enrollment_counts()
+                batch = db.get_value("LMS Batch", {}, "name", order_by="published desc")
                 check(call(cabinet_statistics.overview) == {"mode": "school"}, "Administrator mode")
-                navigation()
+                navigation(account)
+                batches(batch)
                 charts(denied=False)
                 verify_personal(account, personal=True)
-                navigation(personal=True)
+                navigation(account, personal=True)
+                batches(batch, personal=True)
                 charts(denied=True, personal=True)
                 frappe.set_user("Guest")
                 call(cabinet_statistics.overview, denied=True)
+                navigation(account)
+                batches(batch)
                 charts(denied=True)
-                progress = students(account)
+                progress = students(account, batch)
+                check(enrollment_counts() == before, "Enrollment counts changed")
                 check(not db.transaction_writes, "Unexpected database writes")
-                print(account, "OK: sidebar, school charts, personal mode, Guest, learner, course ownership,",
-                      "positive progress checked" if progress else "only zero progress visible", flush=True)
+                result = "personal overview denied"
+                if account in PERSONAL:
+                    result = "positive progress checked" if progress else "only zero progress visible"
+                print(account, "OK: sidebar, jobs, batches, charts, administrator, personal mode, Guest, learner,",
+                      result, "unchanged enrollments / from batches:", *before, flush=True)
         finally:
             db.rollback()
             frappe.destroy()

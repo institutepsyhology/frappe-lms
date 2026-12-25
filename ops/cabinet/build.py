@@ -10,7 +10,7 @@ ENTRY = "school-index-08c31650f1d8a09b.js"
 STATS = "Statistics-BH5mpyUl.js"
 HTML = "_lms.html"
 POLICY = "cabinet_statistics.py"
-SITES = ("my-lk.mastervision.su", "my-lk.iomp.ru")
+SITES = ("my-lk.mastervision.su", "my-lk.iomp.ru", "my-lk.mv-centr.ru")
 PINS = {
     ENTRY: "08c31650f1d8a09be0b39dfb4d0ee83d7163e035816daf5434e2427513a54bdc",
     STATS: "33c704abb688b57edac1786510831b901e3aca5ddd50bd8a8319f8a153d88da5",
@@ -35,9 +35,11 @@ def swap(text, old, new, count=1):
 
 
 def before_body(text, name, lines):
-    match = list(re.finditer(r"^def " + name + r"\([^)]*\):\n", text, re.M))
+    match = list(re.finditer(r"^def " + name + r"\([^)]*\)(?: -> [^:\n]+)?:\n", text, re.M))
     require(len(match) == 1, "Signature changed for " + name)
     at = match[0].end()
+    if text.startswith('\t"""', at):
+        at = text.index('"""\n', at + 4) + 4
     return text[:at] + "".join("\t" + line + "\n" for line in lines) + text[at:]
 
 
@@ -53,11 +55,30 @@ def backend(api, utils):
             "if scoped():",
             "\treturn " + empty,
         ])
-    api = swap(api, "\treturn sidebar_items\n", """\tfrom lms.lms.cabinet_statistics import scoped
+    def restrict_batches(source, method, empty):
+        return before_body(source, method, [
+            "from lms.lms.cabinet_statistics import show_batches",
+            "if not show_batches():",
+            "\treturn " + empty,
+        ])
+
+    for method in ("get_my_batches", "get_created_batches"):
+        api = restrict_batches(api, method, "[]")
+    for method, empty in (("get_batches", "[]"), ("get_batch_count", "0"),
+                          ("get_batch_details", "{}"), ("get_batch_courses", "[]")):
+        utils = restrict_batches(utils, method, empty)
+    api = swap(api, "\tuser.sitename = frappe.local.site\n", """\tuser.sitename = frappe.local.site
+\tfrom lms.lms.cabinet_statistics import scoped, sections
 \tif scoped():
+\t\tuser.cabinet_sections = sections()
+""")
+    api = swap(api, "\treturn sidebar_items\n", """\tfrom lms.lms.cabinet_statistics import scoped, sections
+\tif scoped():
+\t\tvisible = sections()
 \t\tsidebar_items.jobs = 0
-\t\tif frappe.session.user == "Guest":
-\t\t\tsidebar_items.statistics = 0
+\t\tfor key in ("statistics", "batches"):
+\t\t\tif not visible[key]:
+\t\t\t\tsidebar_items[key] = 0
 \treturn sidebar_items
 """)
     return api, utils
@@ -70,7 +91,8 @@ def entry(source, statistics):
     stats = '{label:"Statistics",icon:"TrendingUp",to:"Statistics",activeFor:["Statistics"]}'
     source = swap(source, jobs, "", 2)
     source = swap(source, stats + ',{label:"Log in"', '{label:"Log in"')
-    source = swap(source, stats, stats[:-1] + ',condition:()=>e==null?void 0:e.data}')
+    source = swap(source, stats, stats[:-1] + ',condition:()=>cabinetVisible(e.data,"statistics")}')
+    source = navigation(source)
     for field in (
         '{label:"Jobs",name:"jobs",type:"checkbox",description:"Show the Jobs link in the sidebar."},',
         '{id:"jobs",label:"Jobs",icon:"lucide-briefcase",listRoute:"Jobs"},',
@@ -98,6 +120,30 @@ def entry(source, statistics):
     return source
 
 
+def navigation(source):
+    # A guest phone has its own static tab list. Signed-in phones and the
+    # desktop use the same conditions and must also respond to persona changes.
+    source = swap(source, '{label:"Batches",icon:"Users",to:"Batches",activeFor:["Batches","BatchDetail"]},', '')
+    link = '{label:"Batches",icon:"Users",to:"Batches",activeFor:["Batches","BatchDetail","Batch","BatchForm"]}'
+    source = swap(source, link, link[:-1] + ',condition:()=>cabinetVisible(e.data,"batches")}')
+    source = swap(source, '"LMS Batch":t=>({name:"BatchDetail",params:{batchName:t}})',
+                  '"LMS Batch":t=>cabinetVisible(qa().userResource.data,"batches")?'
+                  '({name:"BatchDetail",params:{batchName:t}}):null')
+    source = swap(source, 'cache:"Sidebar Settings",', '')
+    source = swap(source, 'Oe(m.settings,()=>{W()}),',
+                  'Oe(m.settings,()=>{W()}),Oe(()=>b.currentRoute.value.query.personalLearning,()=>W()),')
+    source = swap(source, 'Oe(()=>r.data,d,{deep:!0})',
+                  'Oe(()=>o.currentRoute.value.query.personalLearning,d),Oe(()=>r.data,d,{deep:!0})')
+    source = swap(source, 't.isEvaluator,t.hasUserInfo].map(',
+                  't.isEvaluator,t.hasUserInfo,cabinetVisible(qa().userResource.data,"batches"),'
+                  'cabinetVisible(qa().userResource.data,"statistics")].map(')
+    guard = 'try{o&&await r.promise}catch{o=!1}'
+    source = swap(source, guard, guard + 'const deniedPage=cabinetRedirect(t,o?r.data:null);'
+                  'if(deniedPage)return n(deniedPage);')
+    helpers = (HERE / "navigation.mjs").read_text(encoding="utf8").replace("export function ", "function ")
+    return source + "\n" + helpers
+
+
 def dashboard(source):
     for name in ("statistics", "enrollments", "certifications", "courseCompletion"):
         source = swap(source, 'cache:["' + name + '"],', '') if name != "courseCompletion" else swap(
@@ -108,16 +154,8 @@ def dashboard(source):
 
 
 def template(source, new_entry):
-    # The third site uses the same base scripts and must retain its original route table.
-    require(source.count(ENTRY) == 4, "Unexpected entry count")
-    head, tail = source.split("{% else %}", 1)
-    for site in SITES:
-        require("boot.site_name == '" + site + "'" in head, "Unexpected school scope")
-    head = swap(head, ENTRY, new_entry, 2)
-    tag = '<script type="module" crossorigin src="/assets/lms/frontend/assets/' + ENTRY + '"></script>'
-    rule = " or ".join("boot.site_name == '" + site + "'" for site in SITES)
-    tail = swap(tail, tag, "{% if " + rule + " %}" + tag.replace(ENTRY, new_entry) + "{% else %}" + tag + "{% endif %}")
-    return head + "{% else %}" + tail
+    # All three sites now use the same navigation. Their other imports stay distinct.
+    return swap(source, ENTRY, new_entry, 4)
 
 
 def assemble(base):

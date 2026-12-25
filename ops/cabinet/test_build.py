@@ -26,14 +26,15 @@ class ReleaseTests(unittest.TestCase):
 
     def test_drift_and_duplicate_mounts_fail_closed(self):
         for changed in (self.config.replace(b":ro", b":rw"), self.config.replace(
-                b"    volumes:\n", b"    volumes:\n    volumes:\n")):
+                b"    volumes:\n", b"    volumes:\n    - /other:" + rollout.d.HTML.encode() + b":ro\n", 1)):
             with self.assertRaises(ValueError):
                 rollout.change(changed, self.patch, False)
         with self.assertRaises(ValueError):
             build.assemble({})
 
     def test_eager_guard_insertion(self):
-        for text in ("def fn():\n\tquery()\n", "def fn(\n\tx: str,\n):\n\tquery()\n"):
+        for text in ("def fn():\n\tquery()\n", "def fn(\n\tx: str,\n):\n\tquery()\n",
+                     "def fn(x: str) -> int:\n\tquery()\n"):
             body = ast.parse(build.before_body(text, "fn", ["authorize()"])).body[0].body
             self.assertEqual([stmt.value.func.id for stmt in body], ["authorize", "query"])
 
@@ -50,8 +51,8 @@ class PinnedTests(unittest.TestCase):
         def mappings(files):
             return [json.loads(value)["imports"] for value in rollout.MAP.findall(files[build.HTML])]
         old, new = mappings(self.src), mappings(self.release)
-        self.assertEqual(old[2], new[2])
-        for i in (0, 1):
+        self.assertEqual(len(new), 3)
+        for i in (0, 1, 2):
             self.assertEqual(old[i].keys(), new[i].keys())
             changed = [k for k in old[i] if old[i][k] != new[i][k]]
             self.assertEqual(changed, [rollout.d.PREFIX + "index-CJqLr70B.js"])
@@ -76,6 +77,35 @@ class PinnedTests(unittest.TestCase):
             for name in names:
                 self.assertEqual(funcs[name][0].module, "lms.lms.cabinet_statistics")
                 self.assertEqual(funcs[name][1].value.func.id, "require_general")
+
+    def test_preexisting_statistics_asset_is_unchanged(self):
+        self.assertIn("cabinet-progress-388dcee140cd5000.js", self.release)
+
+    def test_batch_navigation_gates(self):
+        main = next(v.decode() for k, v in self.release.items() if k.startswith("cabinet-index"))
+        self.assertNotIn('activeFor:["Batches","BatchDetail"]', main)
+        self.assertIn('condition:()=>cabinetVisible(e.data,"batches")', main)
+        self.assertIn('condition:()=>cabinetVisible(e.data,"statistics")', main)
+        self.assertIn('"LMS Batch":t=>cabinetVisible(qa().userResource.data,"batches")?', main)
+        self.assertIn('cabinetRedirect(t,o?r.data:null)', main)
+        self.assertNotIn('cache:"Sidebar Settings"', main)
+
+    def test_batch_summaries_are_guarded_but_course_roles_untouched(self):
+        for file, names in (("api.py", ["get_my_batches", "get_created_batches"]),
+                            ("utils.py", ["get_batches", "get_batch_count", "get_batch_details", "get_batch_courses"])):
+            def funcs(data):
+                return {f.name: f for f in ast.parse(data).body if isinstance(f, ast.FunctionDef)}
+            old, new = funcs(self.src[file]), funcs(self.release[file])
+            for name in names:
+                body = new[name].body
+                index = int(ast.get_docstring(new[name]) is not None)
+                self.assertEqual(body[index].module, "lms.lms.cabinet_statistics")
+                self.assertEqual(ast.unparse(body[index + 1].test), "not show_batches()")
+                self.assertIsInstance(body[index + 1].body[0], ast.Return)
+            if file == "utils.py":
+                for name in ("can_view_course", "get_membership", "is_member_of_batch",
+                             "create_enrollment", "enroll_in_batch", "get_batch_student_progress"):
+                    self.assertEqual(ast.dump(new[name]), ast.dump(old[name]))
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from unittest.mock import Mock, patch
 SOURCE = Path(__file__).resolve().parents[2] / "lms" / "lms" / "cabinet_statistics.py"
 MV = "my-lk.mastervision.su"
 IOMP = "my-lk.iomp.ru"
+MVC = "my-lk.mv-centr.ru"
 
 
 class StatisticsTests(unittest.TestCase):
@@ -64,10 +65,10 @@ class StatisticsTests(unittest.TestCase):
         self.f.get_all.assert_not_called()
 
     def test_request_site_is_not_cached_and_unrelated_sites_keep_existing_charts(self):
-        for site in (MV, IOMP):
+        for site in (MV, IOMP, MVC):
             self.f.local.site = site
             self.assertTrue(self.stats.scoped())
-        for site in ("my-lk.mv-centr.ru", "other", None):
+        for site in ("other", None):
             self.f.local.site = site
             self.f.local.response_headers.clear()
             self.assertFalse(self.stats.scoped())
@@ -77,6 +78,44 @@ class StatisticsTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.stats.overview()
         self.f.get_all.assert_not_called()
+
+    def test_menu_and_student_access_across_all_schools(self):
+        for site in (MV, IOMP, MVC):
+            self.f.local.site = site
+            for user in ("Guest", "student", "Administrator"):
+                self.f.session.user = user
+                for own in (True, False):
+                    self.personal.return_value = own
+                    personal_view = user != "Guest" and site != MVC
+                    admin = user == "Administrator" and not own
+                    self.assertEqual(self.stats.sections(), {
+                        "batches": admin, "statistics": admin or personal_view, "personal_statistics": personal_view,
+                    })
+                    if not admin and not personal_view:
+                        with self.assertRaises(PermissionError):
+                            self.stats.overview()
+                    else:
+                        self.assertEqual(self.stats.overview()["mode"], "school" if admin else "personal")
+                    if not admin:
+                        with self.assertRaises(PermissionError):
+                            self.stats.require_general()
+
+    def test_batch_staff_do_not_get_general_statistics(self):
+        for role in ("Moderator", "Course Creator", "Batch Evaluator"):
+            self.f.get_roles.return_value = ["LMS Student", role]
+            self.position.return_value = None
+            self.assertTrue(self.stats.show_batches())
+            with self.assertRaises(PermissionError):
+                self.stats.require_general()
+            self.position.return_value = dict(active=False, roles={role})
+            self.assertFalse(self.stats.show_batches())
+            self.position.return_value = dict(active=True, roles={"LMS Student"})
+            self.assertFalse(self.stats.show_batches())
+            self.position.return_value = dict(active=True, roles={role})
+            self.assertTrue(self.stats.show_batches())
+            self.personal.return_value = True
+            self.assertFalse(self.stats.show_batches())
+            self.personal.return_value = False
 
     def test_guest_cannot_read_personal_or_school_statistics(self):
         for user in ("Guest", None, ""):

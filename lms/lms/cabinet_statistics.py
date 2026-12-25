@@ -7,20 +7,31 @@ import frappe
 
 
 _ACCOUNTS = {"my-lk.mastervision.su": "mastervision", "my-lk.iomp.ru": "iomp"}
+# MV Centr has only the original school-wide charts.
+_SCHOOL_ONLY = "my-lk.mv-centr.ru"
 
 
 def scoped():
     """The HTTP workers also serve schools which do not use this cabinet."""
-    return getattr(frappe.local, "site", None) in _ACCOUNTS
+    site = getattr(frappe.local, "site", None)
+    return site in _ACCOUNTS or site == _SCHOOL_ONLY
 
 
-def _private():
+def _no_store():
     frappe.local.response_headers.update({
         "Cache-Control": "private, no-store, max-age=0",
         "Pragma": "no-cache",
         "X-Robots-Tag": "noindex, noarchive",
     })
-    if not frappe.session.user or frappe.session.user == "Guest":
+
+
+def _signed_in():
+    return bool(frappe.session.user and frappe.session.user != "Guest")
+
+
+def _private():
+    _no_store()
+    if not _signed_in():
         raise frappe.PermissionError("Войдите в личный кабинет.")
 
 
@@ -49,6 +60,38 @@ def require_general():
     _private()
     if not _general_allowed():
         raise frappe.PermissionError("Общая статистика доступна только администраторам.")
+
+
+def show_batches():
+    """Hide group browsing without touching membership checks or course enrollment."""
+    from lms.lms.personal_learning import is_personal_learning
+    from lms.lms.staff_policy import assigned_position
+
+    if not scoped():
+        return True
+    _no_store()
+    if not _signed_in() or is_personal_learning():
+        return False
+    if frappe.session.user == "Administrator":
+        return True
+    staff = set(frappe.get_roles()) & {"System Manager", "Moderator", "Batch Evaluator", "Course Creator"}
+    if not staff:
+        return False
+    position = assigned_position()
+    if position is None:
+        return True
+    return bool(position["active"] and (staff.intersection(position["roles"]) or _general_allowed()))
+
+
+def sections():
+    """Server decision for the sidebar, route guard and command palette."""
+    _no_store()
+    personal = _signed_in() and frappe.local.site in _ACCOUNTS
+    return {
+        "batches": show_batches(),
+        "statistics": personal or (_signed_in() and _general_allowed()),
+        "personal_statistics": personal,
+    }
 
 
 def _progress(value):
@@ -114,4 +157,6 @@ def overview():
         raise frappe.PermissionError("Статистика недоступна.")
     if _general_allowed():
         return {"mode": "school"}
+    if frappe.local.site not in _ACCOUNTS:
+        raise frappe.PermissionError("Статистика недоступна.")
     return {"mode": "personal", "courses": _courses()}
