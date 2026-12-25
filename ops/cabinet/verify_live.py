@@ -1,12 +1,15 @@
 """Run from bench/sites with ../env/bin/python -B - in a disposable process."""
 
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import quote
 
 import frappe
 from werkzeug.wrappers import Request
 
-from lms.lms import api, cabinet_statistics, utils
+from lms.lms import api, cabinet_scripts, cabinet_statistics, utils
 from lms.lms.access_presentation import course_notice
 from lms.lms.staff_policy import assigned_position
 
@@ -25,7 +28,7 @@ def check(ok, problem):
         raise AssertionError(problem)
 
 
-def call(method, *, personal=False, denied=False, **params):
+def call(method, *, personal=False, denied=False, verb="GET", **params):
     # A real GET request exercises the chart decorators and the LMS persona switch.
     # Use a documentation-only IP, separate from the buckets of real users.
     command = method.__module__ + "." + method.__name__
@@ -35,7 +38,9 @@ def call(method, *, personal=False, denied=False, **params):
     frappe.local.request_ip = "192.0.2.41"
     frappe.local.request = Request.from_values(
         path="/api/method/" + command, base_url="https://" + frappe.local.site,
-        method="GET", query_string=query, environ_overrides={"REMOTE_ADDR": frappe.local.request_ip},
+        method=verb, query_string=query if verb == "GET" else None,
+        headers={"X-LMS-Personal-Learning": "1"} if personal else {},
+        environ_overrides={"REMOTE_ADDR": frappe.local.request_ip},
     )
     frappe.local.form_dict = frappe._dict(query, cmd=command)
     frappe.local.response = frappe._dict()
@@ -49,7 +54,8 @@ def call(method, *, personal=False, denied=False, **params):
     else:
         check(not denied, "Unexpected access to " + command)
     if method in (api.get_chart_details, utils.get_course_completion_data,
-                  utils.get_chart_data, cabinet_statistics.overview):
+                  utils.get_chart_data, cabinet_statistics.overview, cabinet_scripts.active,
+                  cabinet_scripts.settings, cabinet_scripts.save):
         cache = frappe.local.response_headers.get("Cache-Control", "").lower()
         check("private" in cache and "no-store" in cache, "Cache policy on " + command)
     return result
@@ -58,6 +64,7 @@ def call(method, *, personal=False, denied=False, **params):
 def navigation(account, *, personal=False):
     guest = frappe.session.user == "Guest"
     admin = frappe.session.user == "Administrator" and not personal
+    scripts(admin, guest, personal)
     stats = admin or (not guest and account in PERSONAL)
     settings = call(api.get_sidebar_settings, personal=personal)
     if not (guest and settings == []):
@@ -70,6 +77,27 @@ def navigation(account, *, personal=False):
               "User section permissions")
     check(call(api.get_job_opportunities, personal=personal) == [], "Job list")
     check(call(api.get_job_opportunities_count, personal=personal) == 0, "Job count")
+
+
+def scripts(admin, guest, personal):
+    call(cabinet_scripts.settings, personal=personal, denied=not admin)
+    if not admin:
+        call(cabinet_scripts.save, verb="POST", personal=personal, denied=True, payload={})
+    expected = "guest" if guest else "staff" if admin else "learner"
+    rows = [
+        dict(title=name, code=name, enabled=True, audiences=[name], pages=["catalog"], kind="js", placement="body")
+        for name in ("staff", "learner", "guest")
+    ]
+    state = {"revision": "", "paused": False, "scripts": rows}
+    with TemporaryDirectory() as folder, patch.object(cabinet_scripts, "_file",
+                                                      return_value=Path(folder) / "scratch.json"):
+        if admin:
+            saved = call(cabinet_scripts.save, verb="POST", payload=json.dumps(state))
+            check(saved["revision"] and call(cabinet_scripts.settings) == saved, "Scripts persistence")
+        else:
+            cabinet_scripts._file().write_text(json.dumps(state))
+        published = call(cabinet_scripts.active, personal=personal)
+        check([row["code"] for row in published] == [expected], "Audience isolation")
 
 
 def batches(batch, *, personal=False):

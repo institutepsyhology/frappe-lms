@@ -10,8 +10,10 @@ from lms.lms import api, utils
 import lms.lms
 cabinet_statistics = ModuleType("lms.lms.cabinet_statistics")
 sys.modules[cabinet_statistics.__name__] = lms.lms.cabinet_statistics = cabinet_statistics
+cabinet_scripts = ModuleType("lms.lms.cabinet_scripts")
+sys.modules[cabinet_scripts.__name__] = lms.lms.cabinet_scripts = cabinet_scripts
 """
-    for name in ("cabinet_statistics", "utils", "api"):
+    for name in ("cabinet_statistics", "cabinet_scripts", "utils", "api"):
         code = files[name + ".py"]
         imports += b"exec(compile(" + repr(code).encode("ascii") + b", '" + name.encode() + b".py', 'exec'), "
         imports += name.encode() + b".__dict__)\n"

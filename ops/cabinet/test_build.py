@@ -22,6 +22,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.split(b"    - example:")[1], self.config.split(b"    - example:")[1])
         for name in rollout.TARGETS:
             self.assertEqual(result.count(str(self.patch / name).encode()), 1)
+        self.assertEqual(result.count(str(self.patch / build.SCRIPTS).encode()), 1)
         self.assertEqual(rollout.change(result, self.patch, True), self.config)
 
     def test_drift_and_duplicate_mounts_fail_closed(self):
@@ -80,6 +81,22 @@ class PinnedTests(unittest.TestCase):
 
     def test_preexisting_statistics_asset_is_unchanged(self):
         self.assertIn("cabinet-progress-388dcee140cd5000.js", self.release)
+
+    def test_scripts_have_one_recovery_route_and_separate_editor(self):
+        self.assertIn(build.SCRIPTS, self.release)
+        main = next(v.decode() for k, v in self.release.items() if k.startswith("cabinet-index"))
+        key, editor = next((k, v.decode()) for k, v in self.release.items() if k.startswith("cabinet-scripts-"))
+        self.assertTrue('name:"CabinetScripts",meta:{requiresAuth:!0}' in main)
+        self.assertTrue('import("./' + key + '")' in main)
+        self.assertTrue('condition:()=>o.data?.name==="Administrator"' in main)
+        self.assertEqual(main.count('installCabinetScripts(ck);Sa.use(ck);'), 1)
+        self.assertTrue('cabinet_scripts.active' in main)
+        self.assertFalse('scriptSettingsRequest' in main)
+        self.assertIn('X-Frappe-CSRF-Token', editor)
+        self.assertNotIn('innerHTML', editor)
+        self.assertNotIn('eval(', editor)
+        for alias in ("gt as cI", "U as E", "F as H", "xt as A", "Dn as ao", "ac as K", "x7e as B"):
+            self.assertTrue(alias in main)
 
     def test_only_courses_preloads_and_uses_the_new_slot(self):
         def pair(prefix):
