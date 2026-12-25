@@ -70,7 +70,9 @@ def _url(value, link=False):
 
 
 def _validate_block(block):
-    _check(isinstance(block, dict) and set(block) == {"type", "enabled", "title", "text", "image", "url", "links"})
+    _check(isinstance(block, dict) and set(block) - {"join"} ==
+           {"type", "enabled", "title", "text", "image", "url", "links"})
+    _check(type(block.get("join", False)) is bool)
     _check(block["type"] in BLOCKS and type(block["enabled"]) is bool)
     _string(block["title"], 120)
     # The editor preserves the original HTML of a custom block. The renderer
@@ -162,6 +164,8 @@ def _published(variant):
         if not block["enabled"]:
             continue
         row = {key: block[key] for key in ("type", "enabled", "title", "text")}
+        if block.get("join"):
+            row["join"] = True
         if block["type"] in ("logo", "custom"):
             row.update(image=block["image"], url=block["url"])
         fields = ("label", "url", "icon") if block["type"] == "social" else ("label", "url")

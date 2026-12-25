@@ -23,9 +23,10 @@ export function createFooterRenderer(h, session) {
     return store.branding?.data?.banner_image?.file_url || store.brand?.logo?.file_url ||
       store.brand?.favicon || document.querySelector('link[rel="icon"]')?.getAttribute('href')
   }
-  function picture(source, alt, css) {
+  function picture(source, alt, css, width = null) {
     const src = footerUrl(source)
-    return src ? h('img', { src, alt, class: css, loading: 'lazy', referrerpolicy: 'no-referrer' }) : null
+    const size = /^[1-9]\d{0,2}$/.test(width) ? { width: Number(width) } : {}
+    return src ? h('img', { src, alt, class: css, loading: 'lazy', referrerpolicy: 'no-referrer', ...size }) : null
   }
   function link(url, children, preview, css = '') {
     const href = footerUrl(url, true)
@@ -41,7 +42,8 @@ export function createFooterRenderer(h, session) {
       if (depth > 24) return null
       if (node.nodeType === 3) return node.textContent
       if (node.nodeType !== 1 || !formatting.has(node.localName)) return null
-      if (node.localName === 'img') return picture(node.getAttribute('src'), node.getAttribute('alt') || '', 'sf-photo')
+      if (node.localName === 'img') return picture(node.getAttribute('src'), node.getAttribute('alt') || '',
+        'sf-photo', node.getAttribute('width'))
       const children = Array.from(node.childNodes, child => rebuild(child, depth + 1))
       if (node.localName === 'a') return link(node.getAttribute('href'), children, preview)
       return h(node.localName, null, children)
@@ -54,7 +56,8 @@ export function createFooterRenderer(h, session) {
     const logo = block.type === 'logo'
     const contents = []
     const source = logo ? block.image || schoolLogo() : block.type === 'custom' && block.image
-    const image = picture(source, title ? '' : logo ? 'Логотип школы' : 'Изображение', logo ? 'sf-logo' : 'sf-photo')
+    const image = picture(source, title ? '' : logo ? 'Логотип школы' : 'Изображение',
+      logo ? block.image && !title ? 'sf-wordmark' : 'sf-logo' : 'sf-photo')
     const heading = title && h('strong', null, title)
     if (logo && (image || heading)) {
       contents.push(link(block.url, [image, heading], preview, 'sf-brand'))
@@ -75,12 +78,21 @@ export function createFooterRenderer(h, session) {
       ]))))
     }
     if (!contents.length) return null
-    return h('div', { class: 'sf-block', key: block.type }, contents)
+    return h('div', { class: 'sf-block', 'data-block': block.type, key: block.type }, contents)
   }
   return function renderFooter(variant, preview = false) {
     if (!variant?.enabled) return null
-    const blocks = variant.blocks.filter(block => block.enabled)
-      .map(block => renderBlock(block, preview)).filter(Boolean)
+    const groups = []
+    for (const block of variant.blocks) {
+      if (!block.enabled) continue
+      const view = renderBlock(block, preview)
+      if (!view) continue
+      if (!block.join || !groups.length) groups.push([])
+      groups[groups.length - 1].push(view)
+    }
+    const stacked = groups.some(group => group.length > 1)
+    const blocks = stacked ? groups.map(group => h('div', { class: 'sf-column' }, group))
+      : groups.map(group => group[0])
     if (!blocks.length) return null
     const columns = Math.min(blocks.length, Math.max(1, Math.min(4, Number(variant.columns) || 1)))
     const padding = Math.max(8, Math.min(64, Number(variant.padding) || 8))
@@ -92,7 +104,8 @@ export function createFooterRenderer(h, session) {
         '--sf-link': color(variant.linkColor, '#234986'), '--sf-pad': padding + 'px',
         '--sf-cols': columns, '--sf-small': Math.min(columns, 2),
       },
-    }, [h('div', { class: 'sf-grid', 'data-pair': columns === 2 && blocks.length === 2 ? 'yes' : null }, blocks)])
+    }, [h('div', { class: 'sf-grid', 'data-pair': !stacked && columns === 2 && blocks.length === 2 ? 'yes' : null,
+      'data-columns': stacked ? columns : null }, blocks)])
   }
 }
 

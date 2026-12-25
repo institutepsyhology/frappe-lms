@@ -35,6 +35,16 @@ test('preview, live links, logo and disabled blocks share a single renderer', ()
   }
 })
 
+test('attached blocks follow the previous visible block, including after a reorder', () => {
+  const contacts = { type: 'contacts', text: 'Phone', enabled: true, join: true }
+  const docs = { type: 'documents', title: 'Docs', enabled: true }
+  const snapshot = blocks => draw({ ...variant, blocks }).children[0].children.map(group =>
+    group.children.map(row => row.props['data-block']))
+  assert.deepEqual(snapshot([logo, { ...docs, enabled: false }, contacts, docs]),
+    [['logo', 'contacts'], ['documents']])
+  assert.deepEqual(snapshot([docs, contacts, logo]), [['documents', 'contacts'], ['logo']])
+})
+
 test('rich content preserves text and ignores scripts, handlers and unsafe links', t => {
   const text = { nodeType: 3, textContent: 'Текст' }
   const element = name => ({

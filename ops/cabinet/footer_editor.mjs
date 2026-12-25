@@ -205,6 +205,11 @@ export default {
           ...moveButtons(active().blocks, i, 'блок «' + title + '»'),
         ]),
         expanded && h('div', { class: 'fe-fields' }, [
+          i > 0 && h('label', { class: 'fe-toggle' }, [
+            h('input', { type: 'checkbox', checked: !!item.join,
+              onChange: e => { item.join = e.target.checked } }),
+            'В одной колонке с предыдущим блоком',
+          ]),
           label('Заголовок', input(item, 'title', 'Можно оставить пустым', 120)),
           label(custom ? 'HTML' : 'Текст', h('textarea', { value: item.text, maxlength: 15000, rows: custom ? 7 : 3,
             onInput: e => { item.text = e.target.value } })),

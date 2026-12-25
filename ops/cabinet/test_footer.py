@@ -10,6 +10,8 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+import school_footers as school
+
 
 SOURCE = Path(__file__).resolve().parents[2] / "lms" / "lms"
 SITES = {"my-lk.mastervision.su": "Master Vision", "my-lk.iomp.ru": "ИОМП", "my-lk.mv-centr.ru": "МВ-Центр"}
@@ -60,6 +62,49 @@ class FooterTests(unittest.TestCase):
         for site in SITES:
             (self.root / site / "private").mkdir(parents=True)
         f.get_site_path = Mock(side_effect=lambda *parts: str(self.root.joinpath(f.local.site, *parts)))
+
+    def test_school_content_and_scripts_round_trip(self):
+        data = {"phones": ["+0 123"], "email": "info@example.invalid", "max": "https://example.invalid/max",
+                "address": "Address", "company": "Company"}
+        cookie = Path(__file__).with_name("school_cookies.js").read_text("utf8")
+        for site in school.SITES:
+            self.f.local.site = site
+            institute = site == school.IOMP
+            initial = self.api.settings()
+            footer = school.school_footer(site, initial, data)
+            for name in ("staff", "lesson"):
+                self.assertEqual(footer["variants"][name], initial["variants"][name])
+            self.api.save(json.dumps(footer))
+            script_state = school.school_scripts(site, self.scripts.settings(), cookie)
+            self.scripts.save(json.dumps(script_state))
+            with self.assertRaises(ValueError):
+                school.school_footer(site, self.api.settings(), data)
+            with self.assertRaises(ValueError):
+                school.school_scripts(site, self.scripts.settings(), cookie)
+            self.assertEqual(self.scripts.active(), [])
+            for user in ("Guest", "student"):
+                self.f.session.user = user
+                variant = self.api.active()["main"]
+                docs = block(variant, "documents")["links"]
+                self.assertEqual(len(docs), 7 if institute else 6)
+                self.assertNotIn("подпис", json.dumps(variant, ensure_ascii=False).lower())
+                self.assertEqual(any(b["type"] == "custom" for b in variant["blocks"]), user == "Guest")
+                rows = self.scripts.active()
+                self.assertEqual([row["kind"] for row in rows], ["js", "html"] if institute else ["js"])
+                self.assertNotIn("/* school */ null", rows[0]["code"])
+                for doc in docs[-2:]:
+                    self.assertIn(doc["url"], rows[0]["code"])
+                self.assertEqual("tg-links-widget.js" in json.dumps(rows), institute)
+            self.f.session.user = "Administrator"
+
+    def test_no_school_import_on_other_sites_or_paused_scripts(self):
+        other = "my-lk.mv-centr.ru"
+        with self.assertRaises(ValueError):
+            school.school_footer(other, self.api.settings(), {})
+        state = self.scripts.settings()
+        for site, config in ((other, state), (school.MV, dict(state, paused=True))):
+            with self.assertRaises(ValueError):
+                school.school_scripts(site, config, "/* school */ null")
 
     def test_http_contract_and_session_boundary(self):
         self.assertEqual(self.exposed, {
@@ -160,6 +205,16 @@ class FooterTests(unittest.TestCase):
             self.assertNotIn("image", block(public, kind))
             self.assertNotIn("url", block(public, kind))
 
+    def test_join_is_optional_and_public_only_for_enabled_blocks(self):
+        state = self.api.settings()
+        guest = state["variants"]["guest"]
+        block(guest, "custom")["join"] = True
+        block(guest, "contacts")["join"] = True
+        self.api.save(state)
+        self.f.session.user = "Guest"
+        rows = self.api.active()["main"]["blocks"]
+        self.assertEqual([(b["type"], b.get("join")) for b in rows], [("logo", None), ("custom", True)])
+
     def test_revision_conflict_and_failed_write_retain_previous_footer(self):
         initial = self.api.settings()
         first = self.api.save(initial)
@@ -191,7 +246,7 @@ class FooterTests(unittest.TestCase):
             bad.append(state)
         for change in (dict(type="unknown"), dict(title="x" * 121), dict(text="x" * 15001),
                        dict(image="data:image/png,abc"), dict(url="mailto:contact@example.invalid"),
-                       dict(links=[{}] * 21), dict(enabled=1), dict(unknown=True)):
+                       dict(links=[{}] * 21), dict(enabled=1), dict(unknown=True), dict(join=1)):
             state = deepcopy(initial)
             block(state["variants"]["lesson"], "logo").update(change)
             bad.append(state)
