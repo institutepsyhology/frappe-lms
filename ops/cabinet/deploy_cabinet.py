@@ -17,10 +17,10 @@ import deploy as d
 
 
 CERT = d.OVERLAYS / "mv-certificates-7513115ac100d4013859"
-PREVIOUS_ID = "8623d47ab464ed0b6462"
+PREVIOUS_ID = "9b6da3085816ee6e7d27"
 PREVIOUS = d.OVERLAYS / ("cabinet-" + PREVIOUS_ID)
-PREVIOUS_JS = ("cabinet-index-0dc4ad7b1c530f54.js", "cabinet-footer-bfcadecca66dedbd.js",
-               "cabinet-scripts-09cc6a2d3e76345a.js", "cabinet-view-799c665e9fdae391.js",
+PREVIOUS_JS = ("cabinet-index-0c65556bc2ed2e99.js", "cabinet-footer-fb2dcc8819fb625f.js",
+               "cabinet-scripts-09cc6a2d3e76345a.js", "cabinet-view-45c5efad15ad002b.js",
                "cabinet-progress-388dcee140cd5000.js",
                "cabinet-course-list-768f2f49c2193685.js", "cabinet-courses-525b1e6d11b40e18.js")
 OLD = {
@@ -170,9 +170,8 @@ def deploy(action, release):
     target = change(live, patch, active)
     require(change(target, patch, not active) == live, "Mount change not reversible")
     prior = previous_files()
-    require(all(files[name] == prior[name] for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS,
-                                                       PREVIOUS_JS[2], *PREVIOUS_JS[4:])),
-            "Only the footer, its editor, template and entry may change")
+    require(set(files) == set(prior) and all(files[name] == prior[name] for name in files if name != b.HTML),
+            "Only the HTML template with footer styles may change")
     current, other = ((patch, files), (None, prior)) if active else ((None, prior), (patch, files))
     require(normalized(live, current[0]) == normalized(target, other[0]), "Unrelated configuration change")
     cid = runtime(*current)
