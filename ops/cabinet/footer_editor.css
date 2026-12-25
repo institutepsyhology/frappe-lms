@@ -1,0 +1,150 @@
+.footer-editor {
+  --fe-ink: #192230;
+  --fe-muted: #536174;
+  --fe-base: #fff;
+  --fe-soft: #f3f5f8;
+  --fe-line: #d8dfe8;
+  --fe-accent: #234986;
+  --fe-tint: #e7f0ff;
+  --fe-button: #fff;
+  --fe-danger: #b52c26;
+  color: var(--fe-ink);
+  background: var(--fe-base);
+  min-width: 0;
+  height: 100%;
+  overflow-y: auto;
+  container: fe / inline-size;
+  font-size: 14px;
+  line-height: 1.45;
+}
+[data-theme="dark"] .footer-editor {
+  --fe-ink: #f1f5fc;
+  --fe-muted: #b6c0cf;
+  --fe-base: #181b20;
+  --fe-soft: #262c35;
+  --fe-line: #414c5d;
+  --fe-accent: #b4d1ff;
+  --fe-tint: #1a2b46;
+  --fe-button: #102956;
+  --fe-danger: #ff928c;
+}
+.footer-editor .fe-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--fe-base);
+  border-bottom: 1px solid var(--fe-line);
+  padding: 14px clamp(16px, 3cqw, 36px);
+}
+.footer-editor .fe-header h1 { font-size: 19px; font-weight: 600; letter-spacing: -.02em }
+.footer-editor :is(.fe-settings, .fe-row) h2 { font-size: 16px; font-weight: 600 }
+.footer-editor .fe-note { color: var(--fe-muted); font-size: 13px }
+.footer-editor .fe-danger { color: var(--fe-danger); overflow-wrap: anywhere }
+.footer-editor [role="alert"] { margin-top: 10px }
+.footer-editor :is(.fe-row, .fe-actions, .fe-nav, .fe-tabs, .fe-toggle) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.footer-editor .fe-row { justify-content: space-between }
+.footer-editor .fe-nav { gap: 22px; padding-inline: clamp(16px, 3cqw, 36px); border-bottom: 1px solid var(--fe-line) }
+.footer-editor .fe-nav > * { padding-block: 13px; font-weight: 500; color: var(--fe-muted) }
+.footer-editor .fe-nav [aria-current] { color: var(--fe-accent); border-bottom: 2px solid }
+.footer-editor .fe-nav a:hover { color: var(--fe-accent) }
+.footer-editor .fe-content {
+  display: grid;
+  gap: 18px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 1500px;
+  margin: auto;
+  padding: 20px clamp(16px, 3cqw, 36px) 60px;
+  border: 0;
+}
+.footer-editor .fe-btn {
+  min-height: 34px;
+  min-width: 34px;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-weight: 500;
+  background: var(--fe-soft);
+}
+.footer-editor .fe-btn:disabled { opacity: .5; cursor: default }
+.footer-editor .fe-btn[aria-pressed="true"] { color: var(--fe-accent); background: var(--fe-tint); box-shadow: inset 0 0 0 1px var(--fe-accent) }
+.footer-editor .fe-btn.fe-primary { color: var(--fe-button); background: var(--fe-accent); padding-inline: 18px }
+.footer-editor .fe-btn:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--fe-accent) }
+.footer-editor :is(button, input, textarea, a, select, [tabindex]):focus-visible { outline: 2px solid var(--fe-accent); outline-offset: 2px }
+.footer-editor :is(input, textarea, button, select, .fe-block, #fe-design) { scroll-margin-top: 145px }
+.footer-editor .fe-toggle { cursor: pointer; min-height: 34px }
+.footer-editor .fe-toggle input { appearance: auto; width: 17px; height: 17px; accent-color: var(--fe-accent); cursor: pointer }
+.footer-editor .fe-layout {
+  display: grid;
+  gap: clamp(18px, 3cqw, 38px);
+  grid-template-columns: minmax(300px, 34%) minmax(0, 1fr);
+  grid-template-areas: "settings preview";
+  align-items: start;
+  border-top: 1px solid var(--fe-line);
+  padding-top: 18px;
+}
+.footer-editor .fe-preview {
+  grid-area: preview;
+  position: sticky;
+  top: 98px;
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.footer-editor .fe-window {
+  overflow: auto;
+  max-height: min(65vh, 780px);
+  background: var(--fe-soft);
+  padding-block: 20px;
+  border: 1px solid var(--fe-line);
+  border-radius: 10px;
+}
+.footer-editor .fe-window > div { margin-inline: auto; overflow-wrap: anywhere }
+.footer-editor .fe-settings { grid-area: settings; min-width: 0 }
+.footer-editor .fe-settings > .fe-note { margin: 5px 0 14px }
+.footer-editor :is(#fe-design, .fe-links, .fe-link, .fe-fields) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px }
+.footer-editor #fe-design { margin-bottom: 24px }
+.footer-editor .fe-line { display: grid; grid-template-columns: 1fr 2fr; gap: 16px }
+.footer-editor .fe-colors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
+.footer-editor .fe-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; font-weight: 550 }
+.footer-editor :is(.fe-field, .fe-colors, .fe-row) :is(input[type="text"], textarea, select) {
+  background: var(--fe-base);
+  border: 1px solid var(--fe-line);
+  border-radius: 7px;
+  color: var(--fe-ink);
+  max-width: 100%;
+  padding: 8px 10px;
+  font: inherit;
+  font-weight: 400;
+}
+.footer-editor .fe-field select, .footer-editor .fe-row select { appearance: auto }
+.footer-editor .fe-field input[type="range"] { accent-color: var(--fe-accent); appearance: auto; width: 100%; height: 36px }
+.footer-editor .fe-field input[type="color"] { width: 100%; height: 32px; cursor: pointer }
+.footer-editor .fe-colors input[type="text"] { font: 13px/1.5 ui-monospace, monospace; padding: 5px; width: 100% }
+.footer-editor .fe-field textarea { resize: vertical; min-height: 80px }
+.footer-editor .fe-block { border-top: 1px solid var(--fe-line) }
+.footer-editor .fe-blockhead { display: flex; align-items: center; gap: 6px; padding: 9px 0 }
+.footer-editor .fe-expand { flex: 1; text-align: left; padding: 7px 3px; font-weight: 550 }
+.footer-editor .fe-expand::before { display: inline-block; content: '›'; width: 14px; font-size: 18px; text-align: center; line-height: 1; margin-right: 6px }
+.footer-editor .fe-expand[aria-expanded="true"]::before { transform: rotate(90deg) }
+.footer-editor .fe-expand:is(:hover, [aria-expanded="true"]) { color: var(--fe-accent) }
+.footer-editor .fe-fields { padding: 4px 0 18px }
+.footer-editor .fe-links h3 { font-size: 14px; font-weight: 550 }
+.footer-editor .fe-link { padding: 12px; background: var(--fe-soft); border-radius: 8px }
+.footer-editor .fe-link .fe-btn { background: var(--fe-base) }
+@container fe (max-width: 905px) {
+  .footer-editor .fe-layout { grid-template-columns: minmax(0, 1fr); grid-template-areas: "preview" "settings" }
+  .footer-editor .fe-preview { position: static }
+  .footer-editor .fe-window { max-height: 45vh }
+}
+@container fe (max-width: 480px) {
+  .footer-editor .fe-tabs { display: grid; grid-template-columns: 1fr 1fr }
+  .footer-editor .fe-btn { min-height: 39px }
+  .footer-editor .fe-header .fe-actions { margin-left: auto }
+  .footer-editor .fe-field :is(input[type="text"], textarea, select) { font-size: 16px }
+}

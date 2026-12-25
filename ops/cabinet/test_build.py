@@ -22,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.split(b"    - example:")[1], self.config.split(b"    - example:")[1])
         for name in rollout.TARGETS:
             self.assertEqual(result.count(str(self.patch / name).encode()), 1)
-        self.assertEqual(result.count(str(self.patch / build.SCRIPTS).encode()), 1)
+        self.assertEqual(result.count(str(self.patch / build.FOOTER).encode()), 1)
         self.assertEqual(rollout.change(result, self.patch, True), self.config)
 
     def test_drift_and_duplicate_mounts_fail_closed(self):
@@ -81,6 +81,21 @@ class PinnedTests(unittest.TestCase):
 
     def test_preexisting_statistics_asset_is_unchanged(self):
         self.assertIn("cabinet-progress-388dcee140cd5000.js", self.release)
+
+    def test_footer_settings_and_rendering_are_separate(self):
+        self.assertIn(build.FOOTER, self.release)
+        by_asset = lambda prefix: next((k, v.decode()) for k, v in self.release.items() if k.startswith(prefix))
+        _, main = by_asset("cabinet-index-")
+        editor_name, editor = by_asset("cabinet-footer-")
+        shared, renderer = by_asset("cabinet-view-")
+        self.assertTrue('name:"CabinetAppearance",meta:{requiresAuth:!0}' in main)
+        self.assertTrue('import("./' + editor_name + '")' in main)
+        self.assertEqual(main.count("J(SchoolFooter)"), 1)
+        self.assertTrue(shared in main and shared in editor)
+        self.assertTrue("cabinet_footer.active" in renderer and "saveFooter" not in renderer)
+        self.assertIn("X-Frappe-CSRF-Token", editor)
+        self.assertIn("Показывать подвал", editor)
+        self.assertIn(b".school-footer", self.release[build.HTML])
 
     def test_scripts_have_one_recovery_route_and_separate_editor(self):
         self.assertIn(build.SCRIPTS, self.release)

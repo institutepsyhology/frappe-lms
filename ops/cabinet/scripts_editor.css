@@ -40,6 +40,10 @@
 }
 .site-scripts :is(h1, h2) { font-size: 19px; font-weight: 600; letter-spacing: -.02em }
 .site-scripts .ss-muted { color: var(--ss-muted); font-size: 13px }
+.site-scripts .ss-nav { display: flex; gap: 22px; padding-inline: clamp(16px, 3cqw, 36px); border-bottom: 1px solid var(--ss-line) }
+.site-scripts .ss-nav > * { padding-block: 12px; font-weight: 500; color: var(--ss-muted) }
+.site-scripts .ss-nav a:hover { color: var(--ss-accent) }
+.site-scripts .ss-nav [aria-current] { border-bottom: 2px solid; color: var(--ss-accent) }
 .site-scripts .ss-warning { color: var(--ss-warning) }
 .site-scripts .ss-danger { color: var(--ss-danger) }
 .site-scripts [role="alert"] { margin-top: 10px; overflow-wrap: anywhere }

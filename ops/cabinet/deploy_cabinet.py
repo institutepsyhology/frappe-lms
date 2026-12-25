@@ -17,18 +17,19 @@ import deploy as d
 
 
 CERT = d.OVERLAYS / "mv-certificates-7513115ac100d4013859"
-PREVIOUS_ID = "b83aa3c8de1a52c95fe8"
+PREVIOUS_ID = "dadcdc395b4e46b2e434"
 PREVIOUS = d.OVERLAYS / ("cabinet-" + PREVIOUS_ID)
-PREVIOUS_JS = ("cabinet-index-0db3a631fff43e00.js", "cabinet-progress-388dcee140cd5000.js",
+PREVIOUS_JS = ("cabinet-index-3c2418651f9af421.js", "cabinet-scripts-6efef7c1cf3e7384.js",
+               "cabinet-progress-388dcee140cd5000.js",
                "cabinet-course-list-768f2f49c2193685.js", "cabinet-courses-525b1e6d11b40e18.js")
 OLD = {
     b.HTML: CERT / b.HTML,
     "api.py": d.OVERLAYS / "certificate-group-scope/api.py",
     "utils.py": d.PREVIOUS / "utils.py",
 }
-TARGETS = {name: d.ROOT + "lms/" + name for name in ("api.py", "utils.py", b.POLICY)}
+TARGETS = {name: d.ROOT + "lms/" + name for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS)}
 TARGETS[b.HTML] = d.HTML
-MODULE = d.ROOT + "lms/" + b.SCRIPTS
+MODULE = d.ROOT + "lms/" + b.FOOTER
 MAP = re.compile(rb'<script type="importmap">(.*?)</script>', re.S)
 ENTRY = re.compile(rb'<script type="module" crossorigin src="([^"]+)"></script>')
 require = d.require
@@ -37,7 +38,7 @@ require = d.require
 def mounts(patch):
     result = {target: (patch or PREVIOUS) / key for key, target in TARGETS.items()}
     if patch:
-        result[MODULE] = patch / b.SCRIPTS
+        result[MODULE] = patch / b.FOOTER
     return result
 
 
@@ -52,10 +53,10 @@ def change(config, patch, undo):
     before, after = (mounts(patch), mounts(None)) if undo else (mounts(None), mounts(patch))
     head, tail = config.split(b"\n  backend:\n")
     body, rest = re.split(rb"(?=\n  [a-z][\w-]*:\n)", tail, maxsplit=1)
-    extra = f"    - {patch / b.SCRIPTS}:{MODULE}:ro\n".encode()
-    require(body.count(MODULE.encode()) == int(undo), "Unexpected scripts module")
+    extra = f"    - {patch / b.FOOTER}:{MODULE}:ro\n".encode()
+    require(body.count(MODULE.encode()) == int(undo), "Unexpected footer module")
     if undo:
-        require(body.count(extra) == 1, "Unexpected scripts mount")
+        require(body.count(extra) == 1, "Unexpected footer mount")
         body = body.replace(extra, b"")
     for target in TARGETS.values():
         line = f"    - {before[target]}:{target}:ro\n".encode()
@@ -131,6 +132,13 @@ def sites(files):
             code = d.run("curl", "-sS", "--max-time", "12", "--resolve", host + ":443:127.0.0.1",
                          "-o", "/dev/null", "-w", "%{http_code}", "https://" + host + url + "settings")
             require(code in (b"401", b"403"), "Guest can open script settings")
+        if b.FOOTER in files:
+            url = "/api/method/lms.lms.cabinet_footer."
+            footer = json.loads(d.fetch(host, url + "active"))["message"]
+            require(set(footer) == {"main", "lesson"}, "Unexpected footer response")
+            code = d.run("curl", "-sS", "--max-time", "12", "--resolve", host + ":443:127.0.0.1",
+                         "-o", "/dev/null", "-w", "%{http_code}", "https://" + host + url + "settings")
+            require(code in (b"401", b"403"), "Guest can open footer settings")
         menu = json.loads(d.fetch(host, "/api/method/lms.lms.api.get_sidebar_settings"))["message"]
         require(menu == [] or all(menu[key] == 0 for key in ("batches", "statistics", "jobs")),
                 "Guest menu exposure on " + host)
@@ -172,7 +180,7 @@ def deploy(action, release):
     target = change(live, patch, active)
     require(change(target, patch, not active) == live, "Mount change not reversible")
     prior = previous_files()
-    require(all(files[name] == prior[name] for name in ("api.py", "utils.py", b.POLICY, *PREVIOUS_JS[1:])),
+    require(all(files[name] == prior[name] for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS, *PREVIOUS_JS[2:])),
             "Existing APIs, statistics and guest catalogue must be unchanged")
     current, other = ((patch, files), (None, prior)) if active else ((None, prior), (patch, files))
     require(normalized(live, current[0]) == normalized(target, other[0]), "Unrelated configuration change")

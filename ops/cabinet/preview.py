@@ -12,8 +12,10 @@ cabinet_statistics = ModuleType("lms.lms.cabinet_statistics")
 sys.modules[cabinet_statistics.__name__] = lms.lms.cabinet_statistics = cabinet_statistics
 cabinet_scripts = ModuleType("lms.lms.cabinet_scripts")
 sys.modules[cabinet_scripts.__name__] = lms.lms.cabinet_scripts = cabinet_scripts
+cabinet_footer = ModuleType("lms.lms.cabinet_footer")
+sys.modules[cabinet_footer.__name__] = lms.lms.cabinet_footer = cabinet_footer
 """
-    for name in ("cabinet_statistics", "cabinet_scripts", "utils", "api"):
+    for name in ("cabinet_statistics", "cabinet_scripts", "cabinet_footer", "utils", "api"):
         code = files[name + ".py"]
         imports += b"exec(compile(" + repr(code).encode("ascii") + b", '" + name.encode() + b".py', 'exec'), "
         imports += name.encode() + b".__dict__)\n"

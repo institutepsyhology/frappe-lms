@@ -1,7 +1,7 @@
 // Loaded in the LMS router. The server selects the audience from the session.
 export function cabinetPage(route) {
   switch (route.name) {
-    case 'CabinetScripts': case 'Billing': case 'NotFound': case 'InstallApp':
+    case 'CabinetAppearance': case 'CabinetScripts': case 'Billing': case 'NotFound': case 'InstallApp':
     case 'AvoLessonEdit': case 'MemberForm': case 'AvoContactById':
     case 'ContactDirectory': case 'StaffPositions': case 'StaffEmployees':
     case 'DataImportList': case 'DataImport': case 'NewDataImport':

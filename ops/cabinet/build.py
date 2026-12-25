@@ -13,6 +13,7 @@ LIST = "ListPage.vue_vue_type_script_setup_true_lang-DjWOrmci.js"
 HTML = "_lms.html"
 POLICY = "cabinet_statistics.py"
 SCRIPTS = "cabinet_scripts.py"
+FOOTER = "cabinet_footer.py"
 SITES = ("my-lk.mastervision.su", "my-lk.iomp.ru", "my-lk.mv-centr.ru")
 PINS = {
     ENTRY: "08c31650f1d8a09be0b39dfb4d0ee83d7163e035816daf5434e2427513a54bdc",
@@ -183,27 +184,50 @@ def catalogue(files, text, main):
                 '__vite__mapDeps([12,13,15,16,17,18,19,1,2,3,4,5]).concat("assets/' + layout_name + '")')
 
 
-def site_scripts(files, main):
-    # This page is also the recovery URL for a broken third-party widget.
-    ui = (HERE / "scripts_editor.mjs").read_text(encoding="utf8")
+def editor_asset(files, section, extra=""):
+    ui = (HERE / (section + "_editor.mjs")).read_text(encoding="utf8") + "\n" + extra
     ui += "\n" + (HERE / "scripts_api.mjs").read_text(encoding="utf8")
-    styles = json.dumps((HERE / "scripts_editor.css").read_text(encoding="utf8"), ensure_ascii=False)
+    styles = json.dumps((HERE / (section + "_editor.css")).read_text(encoding="utf8"), ensure_ascii=False)
     ui += '\nconst editorStyle = document.createElement("style");\neditorStyle.textContent = ' + styles
     ui += ';\ndocument.head.appendChild(editorStyle);\n'
     data = ui.encode()
-    name = "cabinet-scripts-" + digest(data)[:16] + ".js"
+    name = "cabinet-" + section + "-" + digest(data)[:16] + ".js"
     files[name] = data
+    return name
+
+
+def appearance(files, main):
+    # Settings pages remain usable even if a published widget or footer breaks.
+    view = (HERE / "footer_view.mjs").read_text(encoding="utf8").encode()
+    shared = "cabinet-view-" + digest(view)[:16] + ".js"
+    files[shared] = view
+    editor = editor_asset(files, "footer",
+                          'import {createFooterRenderer} from "./' + shared + '";\n'
+                          'import {z as footerSession} from "./index-CJqLr70B.js";\n'
+                          'const renderFooter = createFooterRenderer(h, footerSession);\n')
+    name = editor_asset(files, "scripts")
     anchor = '{path:"/contact-directory",name:"ContactDirectory"'
-    main = swap(main, anchor, '{path:"/settings/scripts",name:"CabinetScripts",meta:{requiresAuth:!0},'
+    main = swap(main, anchor, '{path:"/settings/appearance",name:"CabinetAppearance",meta:{requiresAuth:!0},'
+                'component:()=>import("./' + editor + '")},'
+                '{path:"/settings/scripts",name:"CabinetScripts",meta:{requiresAuth:!0},'
                 'component:()=>import("./' + name + '")},' + anchor)
     settings = '{icon:"lucide-settings",label:__("Settings"),onClick:()=>{i.isSettingsOpen=!0},condition:()=>Lce(o.data)}'
-    main = swap(main, settings, settings + ',{icon:"lucide-code",label:"Скрипты сайта",'
-                'onClick:()=>window.location.assign("/lms/settings/scripts"),'
-                'condition:()=>o.data?.name==="Administrator"&&e.currentRoute.value.query.personalLearning!=="1"}')
+    menu = settings
+    for path, label, icon in (("appearance", "Оформление сайта", "lucide-layout-grid"),
+                              ("scripts", "Скрипты сайта", "lucide-code")):
+        menu += (',{icon:"' + icon + '",label:"' + label + '",'
+                 'onClick:()=>window.location.assign("/lms/settings/' + path + '"),'
+                 'condition:()=>o.data?.name==="Administrator"&&e.currentRoute.value.query.personalLearning!=="1"}')
+    main = swap(main, settings, menu)
     guard = 'if(deniedPage)return n(deniedPage);'
-    main = swap(main, guard, guard + 'if(t.name==="CabinetScripts"&&o&&'
+    main = swap(main, guard, guard + 'if((t.name==="CabinetScripts"||t.name==="CabinetAppearance")&&o&&'
                 '(r.data?.name!=="Administrator"||t.query.personalLearning==="1"))'
                 'return n({name:"Courses",replace:true});')
+    outlet = 'default:q(()=>[(R(),G(l,{key:S(n).query.personalLearning==="1"?"personal":"default"}))])'
+    main = swap(main, outlet, outlet[:-2] + ',J(SchoolFooter)])')
+    main = swap(main, 'let m5t=PYe(),Sa=Kr(VIt);',
+                'import {createSchoolFooter} from "./' + shared + '";'
+                'const SchoolFooter=createSchoolFooter(gt,U,Oe,ac,Mg,cabinetPage);let m5t=PYe(),Sa=Kr(VIt);')
     loader = (HERE / "script_loader.mjs").read_text(encoding="utf8")
     main = swap(main, 'Sa.use(ck);', 'installCabinetScripts(ck);Sa.use(ck);')
     return main + "\n" + loader.replace("export function ", "function ")
@@ -212,6 +236,7 @@ def site_scripts(files, main):
 def template(source, new_entry):
     # All three sites now use the same navigation. Their other imports stay distinct.
     styles = (HERE / "guest_login.css").read_text(encoding="utf8")
+    styles += "\n" + (HERE / "footer.css").read_text(encoding="utf8")
     source = swap(source, "</head>", "<style>\n" + styles + "</style></head>")
     return swap(source, ENTRY, new_entry, 4)
 
@@ -221,7 +246,7 @@ def assemble(base):
     text = {name: blob.decode("utf8") for name, blob in base.items()}
     api, utils = backend(text["api.py"], text["utils.py"])
     files = {"api.py": api.encode(), "utils.py": utils.encode()}
-    for name in (POLICY, SCRIPTS):
+    for name in (POLICY, SCRIPTS, FOOTER):
         module = HERE / name
         if not module.is_file():
             module = HERE.parents[1] / "lms" / "lms" / name
@@ -231,7 +256,7 @@ def assemble(base):
     stats = dashboard(text[STATS]).encode()
     page = "cabinet-progress-" + digest(stats)[:16] + ".js"
     files[page] = stats
-    main = site_scripts(files, catalogue(files, text, entry(text[ENTRY], page))).encode()
+    main = appearance(files, catalogue(files, text, entry(text[ENTRY], page))).encode()
     script = "cabinet-index-" + digest(main)[:16] + ".js"
     files[script] = main
     files[HTML] = template(text[HTML], script).encode()

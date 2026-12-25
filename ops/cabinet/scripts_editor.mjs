@@ -195,6 +195,10 @@ export default {
         ]),
         error.value && h('p', { role: 'alert', class: 'ss-danger' }, error.value),
       ]),
+      h('nav', { class: 'ss-nav', 'aria-label': 'Оформление сайта' }, [
+        h('a', { href: '/lms/settings/appearance' }, 'Подвал сайта'),
+        h('span', { 'aria-current': 'page' }, 'Скрипты сайта'),
+      ]),
       model.value ? content(model.value) : h('div', { class: 'ss-empty' }, error.value
         ? [button('Повторить загрузку', load)] : 'Загрузка скриптов…'),
     ])

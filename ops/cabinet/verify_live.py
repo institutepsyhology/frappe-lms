@@ -9,7 +9,7 @@ from urllib.parse import quote
 import frappe
 from werkzeug.wrappers import Request
 
-from lms.lms import api, cabinet_scripts, cabinet_statistics, utils
+from lms.lms import api, cabinet_footer, cabinet_scripts, cabinet_statistics, utils
 from lms.lms.access_presentation import course_notice
 from lms.lms.staff_policy import assigned_position
 
@@ -55,7 +55,8 @@ def call(method, *, personal=False, denied=False, verb="GET", **params):
         check(not denied, "Unexpected access to " + command)
     if method in (api.get_chart_details, utils.get_course_completion_data,
                   utils.get_chart_data, cabinet_statistics.overview, cabinet_scripts.active,
-                  cabinet_scripts.settings, cabinet_scripts.save):
+                  cabinet_scripts.settings, cabinet_scripts.save, cabinet_footer.settings,
+                  cabinet_footer.save, cabinet_footer.active):
         cache = frappe.local.response_headers.get("Cache-Control", "").lower()
         check("private" in cache and "no-store" in cache, "Cache policy on " + command)
     return result
@@ -65,6 +66,7 @@ def navigation(account, *, personal=False):
     guest = frappe.session.user == "Guest"
     admin = frappe.session.user == "Administrator" and not personal
     scripts(admin, guest, personal)
+    footer(admin, guest, personal)
     stats = admin or (not guest and account in PERSONAL)
     settings = call(api.get_sidebar_settings, personal=personal)
     if not (guest and settings == []):
@@ -98,6 +100,29 @@ def scripts(admin, guest, personal):
             cabinet_scripts._file().write_text(json.dumps(state))
         published = call(cabinet_scripts.active, personal=personal)
         check([row["code"] for row in published] == [expected], "Audience isolation")
+
+
+def footer(admin, guest, personal):
+    call(cabinet_footer.settings, personal=personal, denied=not admin)
+    if not admin:
+        call(cabinet_footer.save, verb="POST", personal=personal, denied=True, payload={})
+    with TemporaryDirectory() as folder, patch.object(cabinet_footer, "_file",
+                                                      return_value=Path(folder) / "scratch.json"):
+        state = cabinet_footer._read()
+        published = call(cabinet_footer.active, personal=personal)
+        check(published["lesson"] is None and bool(published["main"]) != admin, "Default visibility")
+        for scope, variant in state["variants"].items():
+            variant["enabled"] = True
+            variant["blocks"][0].update(enabled=True, title=scope)
+        if admin:
+            saved = call(cabinet_footer.save, verb="POST", payload=json.dumps(state))
+            check(saved["revision"] and call(cabinet_footer.settings) == saved, "Footer persistence")
+        else:
+            cabinet_footer._file().write_text(json.dumps(state))
+        published = call(cabinet_footer.active, personal=personal)
+        expected = "guest" if guest else "staff" if admin else "learner"
+        check(published["main"]["blocks"][0]["title"] == expected, "Wrong school footer")
+        check(published["lesson"]["blocks"][0]["title"] == "lesson", "Wrong lesson footer")
 
 
 def batches(batch, *, personal=False):
@@ -243,7 +268,7 @@ def run():
                 result = "personal overview denied"
                 if account in PERSONAL:
                     result = "positive progress checked" if progress else "only zero progress visible"
-                print(account, "OK: sidebar, jobs, batches, charts, administrator, personal mode, Guest, learner,",
+                print(account, "OK: footer, scripts, sidebar, jobs, batches, charts, admin, personal mode, Guest, learner,",
                       result, "unchanged enrollments / from batches:", *before, flush=True)
         finally:
             db.rollback()
