@@ -42,6 +42,7 @@ export default {
     const selected = ref('guest')
     const open = ref('')
     const phone = ref(false)
+    const actualSize = ref(false)
     const width = ref(0)
     const active = () => model.value.variants[selected.value]
     const clone = value => JSON.parse(JSON.stringify(value))
@@ -128,12 +129,18 @@ export default {
     }
     function preview(variant) {
       const px = phone.value ? 390 : 1024
-      const zoom = Math.min(1, Math.max(.6, (width.value || px) / px))
+      const zoom = actualSize.value || !width.value ? 1 : Math.min(1, (width.value - 2) / px)
       return h('section', { class: 'fe-preview', 'aria-label': 'Предпросмотр подвала' }, [
         h('div', { class: 'fe-row' }, [
           h('h2', null, 'Предпросмотр'),
-          h('div', { class: 'fe-actions' }, ['Компьютер', 'Телефон'].map((title, i) =>
-            btn(title, () => { phone.value = !!i }, { 'aria-pressed': phone.value === !!i }))),
+          h('div', { class: 'fe-actions' }, [
+            ...['Компьютер', 'Телефон'].map((title, i) =>
+              btn(title, () => { phone.value = !!i; actualSize.value = false }, { 'aria-pressed': phone.value === !!i })),
+            width.value > 0 && width.value < px && btn('1:1', () => { actualSize.value = !actualSize.value }, {
+              'aria-pressed': actualSize.value, 'aria-label': 'Показать в натуральную величину',
+              title: 'Показать в натуральную величину',
+            }),
+          ]),
         ]),
         h('div', { class: 'fe-window', ref: observe, tabindex: 0 }, [
           h('div', { inert: true, style: { width: px + 'px', zoom, containerType: 'inline-size' } }, [
@@ -150,8 +157,11 @@ export default {
         h('div', { class: 'fe-line' }, [
           label('Колонки', h('select', { value: variant.columns, onChange: e => { variant.columns = +e.target.value } },
             [1, 2, 3, 4].map(n => h('option', { value: n }, String(n))))),
-          label('Отступ ' + variant.padding + ' пикс.', h('input', { type: 'range', min: 8, max: 64,
-            value: variant.padding, onInput: e => { variant.padding = +e.target.value } })),
+          label('Отступ, пикс.', h('div', { class: 'fe-spacing' }, [
+            h('input', { type: 'range', min: 8, max: 64, value: variant.padding,
+              onInput: e => { variant.padding = +e.target.value } }),
+            h('output', null, String(variant.padding)),
+          ])),
         ]),
         h('div', { class: 'fe-colors' }, Object.entries({ background: 'Фон', color: 'Текст', linkColor: 'Ссылки' })
           .map(([key, text]) => h('div', { key }, [

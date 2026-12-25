@@ -22,7 +22,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(result.split(b"    - example:")[1], self.config.split(b"    - example:")[1])
         for name in rollout.TARGETS:
             self.assertEqual(result.count(str(self.patch / name).encode()), 1)
-        self.assertEqual(result.count(str(self.patch / build.FOOTER).encode()), 1)
+        self.assertIn(build.FOOTER, rollout.TARGETS)
         self.assertEqual(rollout.change(result, self.patch, True), self.config)
 
     def test_drift_and_duplicate_mounts_fail_closed(self):

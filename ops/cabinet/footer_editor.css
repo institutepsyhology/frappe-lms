@@ -123,7 +123,29 @@
   font-weight: 400;
 }
 .footer-editor .fe-field select, .footer-editor .fe-row select { appearance: auto }
-.footer-editor .fe-field input[type="range"] { accent-color: var(--fe-accent); appearance: auto; width: 100%; height: 36px }
+.footer-editor .fe-spacing { display: flex; align-items: center; gap: 12px; height: 36px }
+.footer-editor .fe-spacing output { font-variant-numeric: tabular-nums; min-width: 2ch; text-align: end }
+.footer-editor .fe-field input[type="range"] {
+  appearance: none;
+  height: 24px;
+  accent-color: var(--fe-accent);
+  background: none !important;
+  border: none;
+  box-shadow: none;
+  min-width: 0;
+  padding: 0;
+  flex: 1;
+  cursor: pointer;
+}
+.footer-editor .fe-spacing input::-webkit-slider-runnable-track {
+  background: var(--fe-line); height: 5px; border-radius: 4px;
+}
+.footer-editor .fe-spacing input::-webkit-slider-thumb {
+  appearance: none; background: var(--fe-accent); width: 17px; height: 17px;
+  border-radius: 50%; margin-top: -6px; box-shadow: 0 0 0 2px var(--fe-base);
+}
+.footer-editor .fe-spacing input::-moz-range-track { background: var(--fe-line); height: 5px }
+.footer-editor .fe-spacing input::-moz-range-thumb { background: var(--fe-accent); border: 0 }
 .footer-editor .fe-field input[type="color"] { width: 100%; height: 32px; cursor: pointer }
 .footer-editor .fe-colors input[type="text"] { font: 13px/1.5 ui-monospace, monospace; padding: 5px; width: 100% }
 .footer-editor .fe-field textarea { resize: vertical; min-height: 80px }

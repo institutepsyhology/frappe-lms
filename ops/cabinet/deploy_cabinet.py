@@ -17,9 +17,10 @@ import deploy as d
 
 
 CERT = d.OVERLAYS / "mv-certificates-7513115ac100d4013859"
-PREVIOUS_ID = "dadcdc395b4e46b2e434"
+PREVIOUS_ID = "215a913cc601c3fdd441"
 PREVIOUS = d.OVERLAYS / ("cabinet-" + PREVIOUS_ID)
-PREVIOUS_JS = ("cabinet-index-3c2418651f9af421.js", "cabinet-scripts-6efef7c1cf3e7384.js",
+PREVIOUS_JS = ("cabinet-index-82e6112436980067.js", "cabinet-footer-468aba9657fb6325.js",
+               "cabinet-scripts-09cc6a2d3e76345a.js", "cabinet-view-799c665e9fdae391.js",
                "cabinet-progress-388dcee140cd5000.js",
                "cabinet-course-list-768f2f49c2193685.js", "cabinet-courses-525b1e6d11b40e18.js")
 OLD = {
@@ -27,19 +28,15 @@ OLD = {
     "api.py": d.OVERLAYS / "certificate-group-scope/api.py",
     "utils.py": d.PREVIOUS / "utils.py",
 }
-TARGETS = {name: d.ROOT + "lms/" + name for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS)}
+TARGETS = {name: d.ROOT + "lms/" + name for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS, b.FOOTER)}
 TARGETS[b.HTML] = d.HTML
-MODULE = d.ROOT + "lms/" + b.FOOTER
 MAP = re.compile(rb'<script type="importmap">(.*?)</script>', re.S)
 ENTRY = re.compile(rb'<script type="module" crossorigin src="([^"]+)"></script>')
 require = d.require
 
 
 def mounts(patch):
-    result = {target: (patch or PREVIOUS) / key for key, target in TARGETS.items()}
-    if patch:
-        result[MODULE] = patch / b.FOOTER
-    return result
+    return {target: (patch or PREVIOUS) / key for key, target in TARGETS.items()}
 
 
 def previous_files():
@@ -53,17 +50,10 @@ def change(config, patch, undo):
     before, after = (mounts(patch), mounts(None)) if undo else (mounts(None), mounts(patch))
     head, tail = config.split(b"\n  backend:\n")
     body, rest = re.split(rb"(?=\n  [a-z][\w-]*:\n)", tail, maxsplit=1)
-    extra = f"    - {patch / b.FOOTER}:{MODULE}:ro\n".encode()
-    require(body.count(MODULE.encode()) == int(undo), "Unexpected footer module")
-    if undo:
-        require(body.count(extra) == 1, "Unexpected footer mount")
-        body = body.replace(extra, b"")
     for target in TARGETS.values():
         line = f"    - {before[target]}:{target}:ro\n".encode()
         require(body.count(line) == 1, "Unexpected backend mount " + target)
         replacement = f"    - {after[target]}:{target}:ro\n".encode()
-        if not undo and target == d.HTML:
-            replacement += extra
         body = body.replace(line, replacement)
         require(body.count(f":{target}:ro\n".encode()) == 1, "Duplicate mount " + target)
     return head + b"\n  backend:\n" + body + rest
@@ -97,7 +87,7 @@ def runtime(patch, files):
     for path, source in {**mounts(patch), d.MODULE: CERT / "mv_certificates.py", d.PUBLIC: d.ASSETS.parent}.items():
         m = current.get(path)
         require(m and m["Type"] == "bind" and m["Source"] == str(source) and not m["RW"], "Mount mismatch " + path)
-        if path in TARGETS.values() or path == MODULE:
+        if path in TARGETS.values():
             require(d.run("docker", "exec", cid, "cat", path) == files[source.name], "Live source mismatch")
     return cid
 
@@ -180,8 +170,9 @@ def deploy(action, release):
     target = change(live, patch, active)
     require(change(target, patch, not active) == live, "Mount change not reversible")
     prior = previous_files()
-    require(all(files[name] == prior[name] for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS, *PREVIOUS_JS[2:])),
-            "Existing APIs, statistics and guest catalogue must be unchanged")
+    require(all(files[name] == prior[name] for name in ("api.py", "utils.py", b.POLICY, b.SCRIPTS,
+                                                       b.FOOTER, *PREVIOUS_JS[2:])),
+            "Only the footer editor and its entry may change")
     current, other = ((patch, files), (None, prior)) if active else ((None, prior), (patch, files))
     require(normalized(live, current[0]) == normalized(target, other[0]), "Unrelated configuration change")
     cid = runtime(*current)
