@@ -39,7 +39,7 @@ class ReleaseTests(unittest.TestCase):
             self.assertEqual([stmt.value.func.id for stmt in body], ["authorize", "query"])
 
 
-@unittest.skipUnless(os.environ.get("CABINET_BASE"), "Set CABINET_BASE to the five pinned source files")
+@unittest.skipUnless(os.environ.get("CABINET_BASE"), "Set CABINET_BASE to the pinned source files")
 class PinnedTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -80,6 +80,29 @@ class PinnedTests(unittest.TestCase):
 
     def test_preexisting_statistics_asset_is_unchanged(self):
         self.assertIn("cabinet-progress-388dcee140cd5000.js", self.release)
+
+    def test_only_courses_preloads_and_uses_the_new_slot(self):
+        def pair(prefix):
+            return next((k, v.decode()) for k, v in self.release.items() if k.startswith(prefix))
+        _, main = pair("cabinet-index-")
+        courses, page = pair("cabinet-courses-")
+        layout, slots = pair("cabinet-course-list-")
+        self.assertEqual(main.count(courses), 2)
+        self.assertEqual(main.count(layout), 1)
+        self.assertIn('import("./' + courses + '")', main)
+        self.assertIn('from"./' + layout + '"', page)
+        self.assertNotIn(build.LIST, page)
+        self.assertIn(build.LIST, main)
+        self.assertEqual(slots.replace('d(e.$slots,"beforeBody"),', '').encode(), self.src[build.LIST])
+        self.assertLess(slots.index('d(e.$slots,"actions")'), slots.index('d(e.$slots,"beforeBody")'))
+        self.assertLess(slots.index('d(e.$slots,"beforeBody")'), slots.index('w(G,{title:t.title'))
+        self.assertIn('beforeBody:c(()=>[p(CatalogueLogin)])', page)
+        self.assertIn('actions:c(()=>[p(CatalogueLogin,{compact:true}),o.value!=="enrolled"', page)
+        self.assertIn("Войти в кабинет", page)
+        self.assertIn(b".catalogue-login-button", self.release[build.HTML])
+        exports = main.rsplit("export{", 1)[1].split("}", 1)[0].split(",")
+        for alias in ("gt as cI", "qa as ei", "Mg as z", "ac as K"):
+            self.assertIn(alias, exports)
 
     def test_batch_navigation_gates(self):
         main = next(v.decode() for k, v in self.release.items() if k.startswith("cabinet-index"))

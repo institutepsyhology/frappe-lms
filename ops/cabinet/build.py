@@ -8,12 +8,16 @@ import sys
 HERE = Path(__file__).resolve().parent
 ENTRY = "school-index-08c31650f1d8a09b.js"
 STATS = "Statistics-BH5mpyUl.js"
+COURSES = "Courses-DS7cZz6i.js"
+LIST = "ListPage.vue_vue_type_script_setup_true_lang-DjWOrmci.js"
 HTML = "_lms.html"
 POLICY = "cabinet_statistics.py"
 SITES = ("my-lk.mastervision.su", "my-lk.iomp.ru", "my-lk.mv-centr.ru")
 PINS = {
     ENTRY: "08c31650f1d8a09be0b39dfb4d0ee83d7163e035816daf5434e2427513a54bdc",
     STATS: "33c704abb688b57edac1786510831b901e3aca5ddd50bd8a8319f8a153d88da5",
+    COURSES: "bd709ea921b8a1665b27f4417613114358aebfd5d6a6c83b6712f3f5ba78f7f2",
+    LIST: "b7ca144ac4f0a45f94ae7b355f9d373eadc7df77a627c875129666fc8a7b1881",
     HTML: "028b09625a7b2963e39a9bb34bd7c42c8d60e8dfd55d5808862f586f7af524de",
     "api.py": "697e15ab6f95968d9aad6bf5f039393f5c16fbb19857f782408a8e6f2421d8c2",
     "utils.py": "e6d5057fdfb0c2520e1aeb1a58105dadb5b38aee4b2d696d49eecd0e1d948257",
@@ -153,8 +157,35 @@ def dashboard(source):
     return source + "\nconst cabinetStyles = " + styles + ";\n" + (HERE / "statistics.mjs").read_text(encoding="utf8")
 
 
+def catalogue(files, text, main):
+    # Only Courses imports this ListPage variant. Insert one slot just below
+    # the sticky header, keeping the normal filters, card grid and footer.
+    boundary = 'w(G,{title:t.title,selecting:C.value}'
+    layout = swap(text[LIST], boundary, 'd(e.$slots,"beforeBody"),' + boundary).encode()
+    layout_name = "cabinet-course-list-" + digest(layout)[:16] + ".js"
+    files[layout_name] = layout
+    page = swap(text[COURSES], LIST, layout_name)
+    actions = 'actions:c(()=>[o.value!=="enrolled"'
+    page = swap(page, actions, 'beforeBody:c(()=>[p(CatalogueLogin)]),'
+                'actions:c(()=>[p(CatalogueLogin,{compact:true}),o.value!=="enrolled"')
+    ui = (HERE / "guest_login.mjs").read_text(encoding="utf8")
+    page += '\nimport {cI as loginNode, ei as loginUsers} from "./index-CJqLr70B.js";\n'
+    page += ui.replace("export function ", "function ")
+    page += "\nconst CatalogueLogin = createCatalogueLogin(loginNode, W, loginUsers, se);\n"
+    data = page.encode()
+    name = "cabinet-courses-" + digest(data)[:16] + ".js"
+    files[name] = data
+    # Dependency 14 is the stock shared ListPage. Replace its preload only on
+    # this route. Other pages still use the upstream file.
+    main = swap(main, COURSES, name, 2)
+    return swap(main, '__vite__mapDeps([12,13,14,15,16,17,18,19,1,2,3,4,5])',
+                '__vite__mapDeps([12,13,15,16,17,18,19,1,2,3,4,5]).concat("assets/' + layout_name + '")')
+
+
 def template(source, new_entry):
     # All three sites now use the same navigation. Their other imports stay distinct.
+    styles = (HERE / "guest_login.css").read_text(encoding="utf8")
+    source = swap(source, "</head>", "<style>\n" + styles + "</style></head>")
     return swap(source, ENTRY, new_entry, 4)
 
 
@@ -171,7 +202,7 @@ def assemble(base):
     stats = dashboard(text[STATS]).encode()
     page = "cabinet-progress-" + digest(stats)[:16] + ".js"
     files[page] = stats
-    main = entry(text[ENTRY], page).encode()
+    main = catalogue(files, text, entry(text[ENTRY], page)).encode()
     script = "cabinet-index-" + digest(main)[:16] + ".js"
     files[script] = main
     files[HTML] = template(text[HTML], script).encode()

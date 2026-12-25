@@ -17,9 +17,9 @@ import deploy as d
 
 
 CERT = d.OVERLAYS / "mv-certificates-7513115ac100d4013859"
-PREVIOUS_ID = "fe17c135889fdd416d24"
+PREVIOUS_ID = "42e237d7237e1b5c3fb2"
 PREVIOUS = d.OVERLAYS / ("cabinet-" + PREVIOUS_ID)
-PREVIOUS_JS = ("cabinet-index-5721834715572172.js", "cabinet-progress-388dcee140cd5000.js")
+PREVIOUS_JS = ("cabinet-index-b01a8a6a7de29ad2.js", "cabinet-progress-388dcee140cd5000.js")
 OLD = {
     b.HTML: CERT / b.HTML,
     "api.py": d.OVERLAYS / "certificate-group-scope/api.py",
@@ -95,31 +95,29 @@ def verify_bench(cid, candidate=None):
                     d.BENCH + "env/bin/python", "-B", "-"], input=code, check=True, timeout=120)
 
 
-def sites(files, active):
+def sites(files):
     maps = MAP.findall(files[b.HTML])
     tags = ENTRY.findall(files[b.HTML])
-    require(len(maps) == 3 and len(tags) == (1 if active else 2), "Unexpected HTML template")
+    require(len(maps) == 3 and len(tags) == 1, "Unexpected HTML template")
+    tag = tags[0]
     for pos, host in enumerate(b.SITES):
         require(json.loads(d.fetch(host, "/api/method/ping"))["message"] == "pong", "Unhealthy site")
         page = d.fetch(host, "/lms/courses")
-        tag = tags[0 if active or pos < 2 else -1]
         require(ENTRY.findall(page) == [tag] and list(map(json.loads, MAP.findall(page))) == [json.loads(maps[pos])],
                 "Wrong site scripts for " + host)
         require(json.loads(maps[pos])["imports"][d.PREFIX + "index-CJqLr70B.js"] == tag.decode(), "Duplicate Vue")
-        if not active and pos == 2:
-            require(tag.decode() == d.PREFIX + b.ENTRY, "Changed baseline entry")
-            continue
+        require((b".catalogue-login-button" in page) == (b".catalogue-login-button" in files[b.HTML]),
+                "Login styles mismatch on " + host)
         for key, data in files.items():
             if key.endswith(".js"):
                 require(d.fetch(host, d.PREFIX + key) == data, "Public asset changed")
-        if active:
-            menu = json.loads(d.fetch(host, "/api/method/lms.lms.api.get_sidebar_settings"))["message"]
-            require(menu == [] or all(menu[key] == 0 for key in ("batches", "statistics", "jobs")),
-                    "Guest menu exposure on " + host)
-            for method, expected in (("utils.get_batches", []), ("utils.get_batch_count", 0),
-                                     ("api.get_job_opportunities", []), ("api.get_job_opportunities_count", 0)):
-                require(json.loads(d.fetch(host, "/api/method/lms.lms." + method)).get("message") == expected,
-                        "Unexpected guest data for " + method)
+        menu = json.loads(d.fetch(host, "/api/method/lms.lms.api.get_sidebar_settings"))["message"]
+        require(menu == [] or all(menu[key] == 0 for key in ("batches", "statistics", "jobs")),
+                "Guest menu exposure on " + host)
+        for method, expected in (("utils.get_batches", []), ("utils.get_batch_count", 0),
+                                 ("api.get_job_opportunities", []), ("api.get_job_opportunities_count", 0)):
+            require(json.loads(d.fetch(host, "/api/method/lms.lms." + method)).get("message") == expected,
+                    "Unexpected guest data for " + method)
         for method in ("api.get_chart_details", "utils.get_chart_data?chart_name=New%20Signups",
                        "utils.get_course_completion_data", "cabinet_statistics.overview"):
             code = d.run("curl", "-sS", "--max-time", "12", "--resolve", host + ":443:127.0.0.1",
@@ -133,7 +131,7 @@ def restart(patch, files):
     cid = runtime(patch, files)
     for attempt in range(18):
         try:
-            sites(files, bool(patch))
+            sites(files)
             break
         except (ValueError, subprocess.CalledProcessError):
             if attempt == 17:
@@ -154,11 +152,13 @@ def deploy(action, release):
     target = change(live, patch, active)
     require(change(target, patch, not active) == live, "Mount change not reversible")
     prior = previous_files()
+    require(all(files[name] == prior[name] for name in ("api.py", "utils.py", b.POLICY, PREVIOUS_JS[1])),
+            "Guest login release must preserve backend and statistics")
     current, other = ((patch, files), (None, prior)) if active else ((None, prior), (patch, files))
     require(normalized(live, current[0]) == normalized(target, other[0]), "Unrelated configuration change")
     cid = runtime(*current)
     if action != "rollback" or not active:
-        sites(current[1], active)
+        sites(current[1])
         verify_bench(cid, None if active else files)
     require(d.read(d.COMPOSE) == live, "Concurrent deployment")
     if action == "check" or active == (action == "install"):
